@@ -56,7 +56,7 @@ export function applyObservation(
 
   // "completed" stays until new work starts; an idle page after completion is the same thing,
   // and must not clear the dedupe marker (a late "completed" from another tab would re-alert).
-  if (obs.state === 'idle' && session.state === 'completed') {
+  if (obs.alert === undefined && obs.state === 'idle' && session.state === 'completed') {
     return { session, changed: false, alert: null, lastNotified };
   }
 
@@ -74,7 +74,13 @@ export function applyObservation(
   session.source = obs.source;
 
   let alert: NotifyState | null = null;
-  if (
+  if (obs.alert !== undefined) {
+    // Decided upstream by event generation; settings still apply.
+    if (obs.alert && obs.confidence !== 'low' && settings.enabled && settings.notifyOn[obs.alert]) {
+      alert = obs.alert;
+      notified = obs.alert;
+    }
+  } else if (
     isNotifyState(obs.state) &&
     obs.state !== notified &&
     obs.confidence !== 'low' &&

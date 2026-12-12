@@ -23,7 +23,7 @@ function isVisible(el: Element): boolean {
   return true;
 }
 
-export function evaluateRules(doc: Document, rules: DomRule[] = CLAUDE_CODE_WEB_RULES): Record<string, boolean> {
+export function evaluateRules(doc: ParentNode, rules: DomRule[] = CLAUDE_CODE_WEB_RULES): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const rule of rules) {
     let hit = false;
@@ -52,6 +52,8 @@ export interface TransitionOptions {
   /** working -> idle must hold this long before it counts as completed (guards step-to-step flicker). */
   confirmMs?: number;
   now: number;
+  /** lastReplySignature() of the page now; undefined = not measured (legacy behaviour). */
+  reply?: string | null;
 }
 
 /**
@@ -64,6 +66,10 @@ export class DomStateTracker {
   private workingSince: number | null = null;
   /** Set while a working -> idle transition waits for confirmation. */
   private idleSince: number | null = null;
+  /** Reply signature when the current run started. */
+  private replyAtStart: string | null | undefined = undefined;
+  /** When a too-short run ended; work resuming soon after is the same run, later it is a new one. */
+  private shortIdleAt: number | null = null;
 
   /** True while a completion is pending confirmation; the caller should re-evaluate after confirmMs. */
   get pending(): boolean {
@@ -84,18 +90,37 @@ export class DomStateTracker {
         this.idleSince ??= opts.now;
         if (opts.now - this.idleSince < confirmMs) return null; // wait: may be a pause between steps
         this.idleSince = null;
-        next = 'completed';
-        evidence = 'working-ended';
+        const measured = opts.reply !== undefined && this.replyAtStart !== undefined;
+        if (measured && opts.reply === this.replyAtStart && opts.reply !== null) {
+          // The run ended without a new reply: a background wake (CI/PR event), not a result for the user.
+          next = 'idle';
+          evidence = 'working-ended-no-new-reply';
+        } else {
+          next = 'completed';
+          evidence = measured && opts.reply !== null ? 'working-ended-new-reply' : 'working-ended';
+        }
       } else {
         evidence = 'working-ended-too-short';
         confidence = 'low';
+        this.shortIdleAt = opts.now;
       }
     }
     if (next === 'idle' && prev === 'completed') return null; // completed persists until new work
     if (next === prev) return null;
 
-    if (next === 'working') this.workingSince ??= opts.now;
-    else if (next === 'completed' || (next !== 'idle' && next !== 'needs_approval' && next !== 'needs_input')) this.workingSince = null;
+    if (next === 'working') {
+      // A flicker resumes quickly; after a longer idle gap this is a new run with a new baseline.
+      const flickerMs = Math.max(2 * (opts.confirmMs ?? 0), 1500);
+      if (this.shortIdleAt !== null && opts.now - this.shortIdleAt > flickerMs) { this.workingSince = null; this.replyAtStart = undefined; }
+      this.shortIdleAt = null;
+      // A run already in progress when the page loaded may have streamed part of its reply:
+      // don't use that baseline (fall back to "run ended" so a real completion is never missed).
+      if (this.workingSince === null) this.replyAtStart = prev === 'unknown' ? undefined : opts.reply;
+      this.workingSince ??= opts.now;
+    } else if (next === 'completed' || evidence === 'working-ended-no-new-reply' || (next !== 'idle' && next !== 'needs_approval' && next !== 'needs_input')) {
+      this.workingSince = null;
+      this.replyAtStart = undefined;
+    }
     // Approval pauses and too-short idle flickers keep the working clock, so
     // "approve -> finish" and "work, flicker, work, finish" still count as one run.
 

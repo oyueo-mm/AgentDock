@@ -1,3 +1,4 @@
+import type { SidebarSignal } from './project-signal';
 /** Session states (spec §7). `unknown` is used whenever we cannot be sure. */
 export type SessionState =
   | 'working'
@@ -26,6 +27,12 @@ export interface Observation {
   /** Rule id or short machine-readable reason, e.g. "stop-button-visible". */
   evidence: string;
   at: number;
+  /**
+   * Set by the service worker when the alert decision was already made elsewhere
+   * (sidebar signal generations): the alert state to raise, or null for none.
+   * Undefined = the reducer decides (same-key dedupe).
+   */
+  alert?: 'completed' | 'needs_approval' | 'needs_input' | 'error' | 'limit_reached' | null;
 }
 
 export interface SessionRecord {
@@ -55,6 +62,12 @@ export interface AlertRecord {
   label: string;
   read: boolean;
   renotifyCount: number;
+  /** Why it fired (rule/signal, counts). Never page or conversation text. */
+  reason?: string;
+  /** Exact thread to open on click, when known. */
+  targetUrl?: string;
+  /** Recorded without a system notification because the user was already looking at it. */
+  suppressed?: 'viewing';
 }
 
 export interface UsageSnapshot {
@@ -78,6 +91,8 @@ export interface Settings {
   /** Idle must persist this long after work before it counts as completed (ms). */
   completionConfirmMs: number;
   notifyOn: Record<'completed' | 'needs_approval' | 'needs_input' | 'error' | 'limit_reached', boolean>;
+  /** Skip the system notification/sound when the user is already looking at that thread/project. */
+  skipWhenViewing: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -91,13 +106,29 @@ export const DEFAULT_SETTINGS: Settings = {
   minWorkingMsForCompletion: 3000,
   completionConfirmMs: 3000,
   notifyOn: { completed: true, needs_approval: true, needs_input: true, error: true, limit_reached: true },
+  skipWhenViewing: true,
 };
 
 /** Messages content script -> service worker. */
 export type ContentMessage =
   /** remote=true: the session is not the one shown in the sending tab (seen in the sidebar). */
-  | { type: 'observation'; url: string; title: string; obs: Observation; remote?: boolean }
-  | { type: 'heartbeat'; url: string; title: string; diag: DetectorDiagnostics; remote: Array<{ url: string; name: string; state: SessionState }>; usage: string | null };
+  | { type: 'observation'; url: string; title: string; obs: Observation; remote?: boolean; signal?: SidebarSignal }
+  /** The user submitted the thread/session composer (trusted event). Carries no text. */
+  | { type: 'user-submit'; url: string }
+  | {
+      type: 'heartbeat'; url: string; title: string; diag: DetectorDiagnostics;
+      remote: Array<{ url: string; name: string; state: SessionState; signal?: SidebarSignal }>;
+      usage: string | null;
+      /** Threads listed in the open project page's thread pane (names only, for alert labels/targets). */
+      threads?: ThreadInfo[];
+    };
+
+export interface ThreadInfo {
+  url: string;
+  name: string;
+  group: 'running' | 'waiting' | 'review' | 'idle' | 'other';
+  unread: boolean;
+}
 
 export interface DetectorDiagnostics {
   /** rule id -> currently matching? */
@@ -105,6 +136,9 @@ export interface DetectorDiagnostics {
   derived: SessionState;
   notificationHookInstalled: boolean;
   pageNotificationsSeen: number;
+  unclassifiedNotifications?: number;
+  /** Where the page detector looked: whole page, the thread pane, or nothing (pane not found). */
+  scope?: string;
   notificationPermission: string;
   sidebarEntries: number;
   sidebarStates: Record<string, number>;

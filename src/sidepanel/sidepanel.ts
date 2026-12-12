@@ -89,7 +89,12 @@ function renderHistory(state: PersistedState) {
     const li = document.createElement('li');
     li.className = a.read ? '' : 'unread';
     li.textContent = `${new Date(a.at).toLocaleTimeString()} · ${STATE_LABEL_KO[a.state]} · ${a.label}${a.renotifyCount && a.renotifyCount < 5 ? ` (재알림 ${a.renotifyCount})` : ''}`;
-    li.onclick = () => void send({ type: 'panel:focus', sessionKey: a.sessionKey });
+    // Why it fired (rule/signal only, no page text) and whether it was shown.
+    const why = document.createElement('div');
+    why.className = 'why';
+    why.textContent = `${a.reason ?? '근거 기록 없음'}${a.suppressed === 'viewing' ? ' · 보고 있던 화면이라 알림 생략' : ''}`;
+    li.append(why);
+    li.onclick = () => void send({ type: 'panel:focus', sessionKey: a.sessionKey, targetUrl: a.targetUrl });
     ul.append(li);
   }
   const unread = state.alerts.filter((a) => !a.read).length;
@@ -102,6 +107,7 @@ function renderSettings() {
   ($('volume') as HTMLInputElement).value = String(settings.volume);
   ($('renotifyMinutes') as HTMLInputElement).value = String(settings.renotifyMinutes);
   ($('doNotDisturb') as HTMLInputElement).checked = settings.doNotDisturb;
+  ($('skipWhenViewing') as HTMLInputElement).checked = settings.skipWhenViewing;
   document.querySelectorAll<HTMLInputElement>('[data-notify]').forEach((el) => {
     el.checked = settings.notifyOn[el.dataset.notify as keyof Settings['notifyOn']];
   });
@@ -114,6 +120,7 @@ async function saveSettings() {
     volume: Number(($('volume') as HTMLInputElement).value),
     renotifyMinutes: Math.max(0, Number(($('renotifyMinutes') as HTMLInputElement).value) || 0),
     doNotDisturb: ($('doNotDisturb') as HTMLInputElement).checked,
+    skipWhenViewing: ($('skipWhenViewing') as HTMLInputElement).checked,
     notifyOn: { ...settings.notifyOn },
   };
   document.querySelectorAll<HTMLInputElement>('[data-notify]').forEach((el) => {
