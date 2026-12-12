@@ -22,6 +22,8 @@ export interface InstallOptions {
 export interface InstallFile {
   path: string;
   content: string;
+  /** Repo-owned state (config, queue): never overwritten on re-install. */
+  keepExisting?: boolean;
 }
 
 export const DEFAULT_PROTECTED = [
@@ -80,9 +82,11 @@ export function planInstall(
   assets: { dispatchTemplate: string; guardTemplate: string; cli: string; workerPrompt: string },
 ): InstallFile[] {
   if (!REPO_RE.test(o.repo)) throw new InstallError(`bad repo ${o.repo} (owner/name)`);
-  if (o.baseBranch !== undefined && !/^[A-Za-z0-9._/-]{1,100}$/.test(o.baseBranch)) throw new InstallError('bad base branch');
+  if (o.baseBranch !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(o.baseBranch)) throw new InstallError('bad base branch');
+  for (const ph of ["github.repository == '__REPO__'", 'branches: [__BASE__]', '--ref __BASE__', 'heads/__BASE__']) {
+    if (!assets.dispatchTemplate.includes(ph)) throw new InstallError(`dispatch template lost placeholder ${ph}`);
+  }
   for (const c of o.checks ?? []) if (!CHECK_RE.test(c)) throw new InstallError(`bad check name ${c}`);
-  if (!assets.dispatchTemplate.includes("github.repository == '__REPO__'")) throw new InstallError('dispatch template lost its repo guard');
   const cfg = buildConfig(o);
   const requiredChecks = ['guard', ...(o.checks ?? []).filter((c) => c !== 'guard')];
   const queue: Queue = { version: 1, tasks: [] };
@@ -101,11 +105,11 @@ export function planInstall(
   };
   const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
   return [
-    { path: '.github/workflows/harness-dispatch.yml', content: assets.dispatchTemplate.replaceAll('__REPO__', o.repo) },
+    { path: '.github/workflows/harness-dispatch.yml', content: assets.dispatchTemplate.replaceAll('__REPO__', o.repo).replaceAll('__BASE__', cfg.baseBranch) },
     { path: '.github/workflows/harness-guard.yml', content: assets.guardTemplate },
     { path: '.harness/bin/harness-cli.mjs', content: assets.cli },
-    { path: '.harness/config.json', content: json(cfg) },
-    { path: '.harness/queue.json', content: json(queue) },
+    { path: '.harness/config.json', content: json(cfg), keepExisting: true },
+    { path: '.harness/queue.json', content: json(queue), keepExisting: true },
     { path: '.harness/templates/docs-task.json', content: json(example) },
     { path: '.harness/routine-prompt.md', content: assets.workerPrompt },
     { path: '.harness/README.md', content: readme(o.repo, cfg, requiredChecks) },

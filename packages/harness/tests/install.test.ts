@@ -1,6 +1,6 @@
 /** Multi-repo installer — VIRTUAL verification (temp dirs only, no network, no other repos). */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -37,6 +37,14 @@ describe('installer plan', () => {
     const dispatch = files.find((f) => f.path === '.github/workflows/harness-dispatch.yml')!.content;
     expect(dispatch).toContain("if: github.repository == 'acme/YachtLab'");
     expect(dispatch).not.toContain('__REPO__');
+    expect(dispatch).not.toContain('__BASE__');
+    expect(dispatch).toContain('branches: [main]');
+    const dev = planInstall({ repo: 'acme/YachtLab', baseBranch: 'develop' }, assets()).find((f) => f.path.endsWith('harness-dispatch.yml'))!.content;
+    expect(dev).toContain('branches: [develop]');
+    expect(dev).toContain('--ref develop');
+    expect(dev).toContain('git/ref/heads/develop');
+    expect(dev).not.toMatch(/\bmain\b/);
+    expect(() => planInstall({ repo: 'o/r', baseBranch: '-x' }, assets())).toThrow(InstallError);
     const ex = JSON.parse(files.find((f) => f.path === '.harness/templates/docs-task.json')!.content);
     expect(ex.requiredChecks).toEqual(['guard', 'test']);
     expect(JSON.parse(files.find((f) => f.path === '.harness/queue.json')!.content).tasks).toEqual([]);
@@ -87,5 +95,20 @@ describe('installer end-to-end (built CLI, temp dir)', () => {
     expect(d.decision.action).toBe('none');
     expect(d.live).toBe(false); // dry_run config ignores --live
     expect(d.payload).toBeNull();
+
+    // --force updates workflows/bin but keeps the repo's own config and queue
+    writeFileSync(join(dir, '.harness/queue.json'), '{"version":1,"tasks":[],"mine":true}\n');
+    execFileSync('node', [bin, '--target', dir, '--repo', 'acme/demo', '--force'], { encoding: 'utf8' });
+    expect(readFileSync(join(dir, '.harness/queue.json'), 'utf8')).toContain('"mine":true');
+  });
+
+  it('refuses to write through a symlink that points outside the target', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-install-'));
+    const outside = mkdtempSync(join(tmpdir(), 'harness-outside-'));
+    symlinkSync(outside, join(dir, '.harness'));
+    mkdirSync(join(dir, '.github'));
+    const bin = new URL('dist/harness-install.mjs', pkg).pathname;
+    expect(() => execFileSync('node', [bin, '--target', dir, '--repo', 'acme/demo'], { stdio: 'pipe' })).toThrow();
+    expect(() => readFileSync(join(outside, 'config.json'))).toThrow();
   });
 });

@@ -4,8 +4,8 @@
  *        [--protect supabase/] [--per-day 1] [--active 1] [--base main] [--force]
  * Never touches the network, secrets, or repository settings. Review the diff and open a PR yourself.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planInstall, type InstallOptions } from './plan.js';
 
@@ -37,19 +37,32 @@ function main(): void {
     cli: read('dist/harness-cli.mjs'),
     workerPrompt: prompt.replaceAll('AgentDock 저장소', `${repo} 저장소`),
   });
-  const root = resolve(target);
+  if (!existsSync(target)) throw new Error(`target ${target} does not exist`);
+  const root = realpathSync(resolve(target));
   const force = argv.includes('--force');
+  // Refuse symlinks anywhere between the target root and each file (writes must stay inside the target).
+  const assertInside = (rel: string) => {
+    const out = resolve(root, rel);
+    if (relative(root, out).startsWith('..')) throw new Error(`refusing to write outside target: ${rel}`);
+    let cur = root;
+    for (const part of relative(root, out).split(sep)) {
+      cur = join(cur, part);
+      if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) throw new Error(`refusing to write through symlink: ${relative(root, cur)}`);
+    }
+    return out;
+  };
+  const writes = files.filter((f) => !(f.keepExisting && existsSync(resolve(root, f.path))));
   for (const f of files) {
-    const out = resolve(root, f.path);
-    if (relative(root, out).startsWith('..')) throw new Error(`refusing to write outside target: ${f.path}`);
-    if (existsSync(out) && !force) throw new Error(`${f.path} exists (use --force to overwrite)`);
+    const out = assertInside(f.path);
+    if (existsSync(out) && !force) throw new Error(`${f.path} exists (use --force to update workflows/bin; config and queue are kept)`);
   }
-  for (const f of files) {
-    const out = resolve(root, f.path);
+  for (const f of writes) {
+    const out = assertInside(f.path);
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, f.content);
     process.stdout.write(`wrote ${f.path}\n`);
   }
+  for (const f of files) if (!writes.includes(f)) process.stdout.write(`kept ${f.path}\n`);
   process.stdout.write('harness installed DISABLED (enabled=false, dry_run). Review, commit on a branch, open a PR.\n');
 }
 

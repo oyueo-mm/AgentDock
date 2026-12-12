@@ -7,7 +7,7 @@
 name: Harness Dispatch
 on:
   push:
-    branches: [main]
+    branches: [__BASE__]
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
@@ -85,7 +85,7 @@ jobs:
           # sha guard: GitHub refuses if the head moved since verification (409). Branch protection still applies.
           gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f sha="$sha" -f merge_method=squash > /dev/null
           echo "merged #$pr @ $sha" >> "$GITHUB_STEP_SUMMARY"
-          gh workflow run harness-dispatch.yml --ref main -R "$GITHUB_REPOSITORY"
+          gh workflow run harness-dispatch.yml --ref __BASE__ -R "$GITHUB_REPOSITORY"
       - name: Record failed merge (no retry loop)
         if: failure()
         env:
@@ -124,7 +124,7 @@ jobs:
           action=$(jq -r .decision.action decision.json)
           branch=$(jq -r .decision.branch decision.json)
           if [ "$action" = start ]; then
-            base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/__BASE__" --jq .object.sha)
             tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$base" --jq .tree.sha)
             c=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" -f message="harness: claim $branch" -f tree="$tree" -f "parents[]=$base" --jq .sha)
             # 422 if the ref already exists → another run claimed it → fail closed.

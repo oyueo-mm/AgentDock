@@ -1,10 +1,10 @@
 name: Harness
 on:
   pull_request:
-    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**']
+    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**', 'docs/harness/**']
   push:
     branches: [main]
-    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**']
+    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**', 'docs/harness/**']
 permissions:
   contents: read
 jobs:
