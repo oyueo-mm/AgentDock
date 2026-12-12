@@ -1,0 +1,25 @@
+// Fails CI if the manifest asks for anything outside the approved allowlist.
+// Widening permissions requires a user-approved change to this file + docs/policies/permissions.md.
+import { readFile } from 'node:fs/promises';
+
+const m = JSON.parse(await readFile('dist/manifest.json', 'utf8'));
+const ALLOWED_PERMISSIONS = ['notifications', 'storage', 'offscreen', 'alarms', 'sidePanel', 'scripting'];
+const ALLOWED_HOSTS = ['https://claude.ai/*'];
+const FORBIDDEN = ['<all_urls>', '*://*/*', 'tabs', 'history', 'cookies', 'webRequest', 'debugger', 'clipboardRead', 'management', 'nativeMessaging'];
+
+const errors = [];
+for (const p of m.permissions ?? []) if (!ALLOWED_PERMISSIONS.includes(p)) errors.push(`permission not allowlisted: ${p}`);
+for (const h of m.host_permissions ?? []) if (!ALLOWED_HOSTS.includes(h)) errors.push(`host not allowlisted: ${h}`);
+for (const p of m.optional_permissions ?? []) if (FORBIDDEN.includes(p)) errors.push(`forbidden optional permission: ${p}`);
+for (const cs of m.content_scripts ?? []) for (const u of cs.matches) if (!u.startsWith('https://claude.ai/')) errors.push(`content script outside claude.ai: ${u}`);
+if (m.externally_connectable) errors.push('externally_connectable must not be set without approval');
+
+// No network calls to third parties in shipped code.
+const files = ['background/sw.js', 'content/claude-isolated.js', 'content/claude-main.js', 'sidepanel/sidepanel.js', 'offscreen.js'];
+for (const f of files) {
+  const src = await readFile(`dist/${f}`, 'utf8');
+  if (/\bfetch\(|XMLHttpRequest|WebSocket\(|sendBeacon/.test(src)) errors.push(`network API used in ${f}`);
+}
+
+if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
+console.log(`permissions ok: ${m.permissions.join(', ')} | hosts: ${m.host_permissions.join(', ')}`);

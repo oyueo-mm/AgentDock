@@ -1,0 +1,27 @@
+# AgentDock — Claude 작업 지침
+
+Claude Code 웹 세션의 완료/승인 요청을 감지·알림하는 MV3 Chrome/Edge 확장. 핵심 가치는 **알림의 정확성과 낮은 지연**이다.
+
+## 필수 규칙
+- 작업은 브랜치 + PR. main 직접 푸시 금지. 커밋 전 `npm run check`.
+- **사용자 승인 필요**: 권한·호스트 권한 확대(`scripts/check-permissions.mjs` 허용목록 변경), 외부 데이터 전송/원격 동기화, 라이선스, 유료 서비스, 스토어 배포, 저장소 설정 변경.
+- 금지: 인증 토큰/쿠키 수집, 비공개 API 호출, 이용 제한 우회, 사용자 대신 승인 클릭, 페이지 알림 권한 위조.
+- 공개 저장소: 실제 대화·계정·비공개 URL·스크린샷을 커밋/테스트 자료/로그에 넣지 않는다. 테스트는 `tests/fixtures`의 가상 페이지만 사용.
+- 검증 안 된 기능을 동작한다고 쓰지 않는다. 로그인 환경이 필요한 확인은 `docs/verification/manual-checklist.md`에 모아 사용자에게 한 번에 전달.
+- 불확실하면 `unknown`. 탭 닫힘/절전은 `disconnected`이며 절대 `completed`가 아니다.
+
+## 구조
+- `src/core/` 순수 로직(상태 타입, 세션 키, 알림 문구 분류, 리듀서) — 단위 테스트 대상
+- `src/adapters/claude-code-web/` 사이트별 DOM 규칙·감지기. **claude.ai UI가 바뀌면 여기만 수정**
+- `src/content/` MAIN(알림 관찰) / ISOLATED(DOM 감지) 콘텐츠 스크립트
+- `src/background/` 서비스 워커(상태 저장, 알림, 재알림, 탭 이동), `src/offscreen/` 효과음, `src/sidepanel/` UI
+
+## 토큰·작업 효율 (상세: docs/policies/token-optimization.md)
+- 필요한 문서·코드 구간만 읽는다. 전체 저장소 반복 탐색, dist/node_modules/대용량 로그 로딩 금지.
+- 테스트는 실패 요약만 확인, 변경 범위 우선 실행. 동일 커밋의 통과 결과는 재사용. 필수 테스트는 생략 금지.
+- PR/CI 상태 확인은 이벤트·CI로 처리하고 반복 조회하지 않는다. 같은 오류 자동 수정은 3회까지.
+- 단순 조회는 가벼운 모델, 구현은 중간, 브라우저 연동·보안·감지 연구만 고성능 모델.
+
+## 문서 위치
+`docs/MASTER-ROADMAP.md`(단계) · `docs/BACKLOG.md` · `docs/DECISIONS.md` · `docs/NEXT_CHAT.md`(다음 스레드 인수인계) · `docs/LESSONS.md` · `docs/research/` · `docs/policies/` · `docs/verification/` · `docs/integrations/`
+작업 종료 시 `NEXT_CHAT.md`를 갱신하고, 결정은 `DECISIONS.md`, 교훈은 `LESSONS.md`에 한 줄씩 추가.

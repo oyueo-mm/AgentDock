@@ -1,0 +1,55 @@
+import { applyObservation, cleanTitle } from '../../src/core/reducer';
+import { DEFAULT_SETTINGS, type Observation, type SessionRecord } from '../../src/core/types';
+
+const meta = { sessionKey: 'k', url: 'https://claude.ai/code/session_k', title: 'Fix bug - Claude' };
+const obs = (state: Observation['state'], at: number, confidence: Observation['confidence'] = 'medium'): Observation => ({ state, at, confidence, source: 'dom-rule', evidence: 't' });
+
+function run(states: Array<Observation['state'] | Observation>) {
+  let sess: SessionRecord | undefined;
+  let last: Observation['state'] | null = null;
+  const alerts: string[] = [];
+  states.forEach((s, i) => {
+    const r = applyObservation(sess, meta, typeof s === 'string' ? obs(s, i) : s, DEFAULT_SETTINGS, last);
+    sess = r.session;
+    last = r.lastNotified;
+    if (r.alert) alerts.push(r.alert);
+  });
+  return { sess: sess!, alerts };
+}
+
+describe('applyObservation', () => {
+  it('alerts once per completion', () => {
+    expect(run(['working', 'completed', 'completed']).alerts).toEqual(['completed']);
+  });
+  it('page notification + DOM signal for the same completion => one alert', () => {
+    expect(run(['working', { ...obs('completed', 5), source: 'page-notification', confidence: 'high' }, 'completed']).alerts).toEqual(['completed']);
+  });
+  it('approval surviving a reload (unknown in between) does not re-alert', () => {
+    expect(run(['working', 'needs_approval', 'unknown', 'needs_approval']).alerts).toEqual(['needs_approval']);
+  });
+  it('a new round of work can alert again', () => {
+    expect(run(['working', 'completed', 'working', 'completed']).alerts).toEqual(['completed', 'completed']);
+  });
+  it('low-confidence observations never alert', () => {
+    expect(run([obs('completed', 1, 'low')]).alerts).toEqual([]);
+  });
+  it('disconnected never alerts and is not completed', () => {
+    const r = run(['working', 'disconnected']);
+    expect(r.alerts).toEqual([]);
+    expect(r.sess.state).toBe('disconnected');
+  });
+  it('attention states start unacknowledged', () => {
+    expect(run(['working', 'needs_approval']).sess.acknowledged).toBe(false);
+  });
+  it('respects per-state settings', () => {
+    const r = applyObservation(undefined, meta, obs('completed', 1), { ...DEFAULT_SETTINGS, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, completed: false } }, null);
+    expect(r.alert).toBeNull();
+  });
+  it('idle after completed keeps completed', () => {
+    expect(run(['working', 'completed', 'idle']).sess.state).toBe('completed');
+  });
+  it('cleans titles', () => {
+    expect(cleanTitle('Fix bug - Claude')).toBe('Fix bug');
+    expect(cleanTitle('Refactor | Claude Code')).toBe('Refactor');
+  });
+});

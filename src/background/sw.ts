@@ -1,0 +1,258 @@
+import { applyObservation, cleanTitle, isNotifyState, STATE_LABEL_KO, type NotifyState } from '../core/reducer';
+import { sessionKeyFromUrl } from '../core/session-key';
+import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, Settings } from '../core/types';
+import { soundFor } from '../offscreen/tones';
+import { playSound } from './sound';
+import { getSettings, withState, type PersistedState } from './storage';
+
+const HEARTBEAT_LOST_MS = 5 * 60_000;
+const MAX_RENOTIFY = 5;
+const diagByTab = new Map<number, DetectorDiagnostics>();
+
+// ---------- alerts ----------
+
+const TITLE: Record<NotifyState, string> = {
+  completed: '작업 완료',
+  needs_approval: '승인 요청',
+  needs_input: '응답 필요',
+  error: '오류 발생',
+  limit_reached: '한도 도달',
+};
+
+function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord {
+  const alert: AlertRecord = { id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now, label: session.label, read: false, renotifyCount: 0 };
+  s.alerts.push(alert);
+  s.lastAlertAt[session.sessionKey] = now;
+  void showSystemAlert(alert, settings, false);
+  return alert;
+}
+
+async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat: boolean) {
+  if (settings.doNotDisturb) return;
+  const state = alert.state as NotifyState;
+  const needsAction = state === 'needs_approval' || state === 'needs_input';
+  await chrome.notifications.create(alert.id, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+    title: `${isRepeat ? '[다시 알림] ' : ''}${TITLE[state]} · ${alert.label}`,
+    message: needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 세션으로 이동합니다.' : '클릭하면 세션으로 이동합니다.',
+    priority: needsAction ? 2 : 1,
+    requireInteraction: needsAction,
+    silent: settings.soundEnabled, // our own sound replaces the OS default when enabled
+  });
+  if (settings.soundEnabled) await playSound(soundFor(state), settings.volume).catch(() => {});
+}
+
+async function refreshBadge(s: PersistedState) {
+  const unread = s.alerts.filter((a) => !a.read);
+  const urgent = unread.some((a) => a.state !== 'completed');
+  await chrome.action.setBadgeText({ text: unread.length ? String(Math.min(unread.length, 99)) : '' });
+  await chrome.action.setBadgeBackgroundColor({ color: urgent ? '#d93025' : '#1a73e8' });
+}
+
+// ---------- observations ----------
+
+async function handleObservation(obs: Observation, url: string, title: string, tabId?: number, windowId?: number) {
+  const sessionKey = sessionKeyFromUrl(url);
+  if (!sessionKey) return;
+  await withState(async (s, settings) => {
+    // The tab switched sessions (SPA navigation): the old session lost its tab.
+    if (tabId !== undefined) {
+      const prevKey = s.tabs[String(tabId)];
+      if (prevKey && prevKey !== sessionKey) markDisconnected(s, prevKey, 'tab-navigated-away', obs.at);
+      s.tabs[String(tabId)] = sessionKey;
+    }
+    const res = applyObservation(s.sessions[sessionKey], { sessionKey, url, title, tabId, windowId }, obs, settings, s.lastNotified[sessionKey] ?? null);
+    s.sessions[sessionKey] = res.session;
+    s.lastNotified[sessionKey] = res.lastNotified;
+    s.heartbeats[sessionKey] = obs.at;
+    if (res.alert) raiseAlert(s, settings, res.session, res.alert, obs.at);
+    if (res.changed && !isNotifyState(res.session.state)) resolveAlerts(s, sessionKey);
+    await refreshBadge(s);
+  });
+}
+
+/** When the session leaves an attention state, its alerts are resolved (no more re-notify). */
+function resolveAlerts(s: PersistedState, sessionKey: string) {
+  for (const a of s.alerts) if (a.sessionKey === sessionKey && !a.read && a.state !== 'completed') a.renotifyCount = MAX_RENOTIFY;
+}
+
+function markDisconnected(s: PersistedState, key: string, evidence: string, at: number) {
+  const sess = s.sessions[key];
+  if (!sess || sess.state === 'disconnected') return;
+  // Never turn a disconnect into "completed": the state is simply disconnected.
+  s.sessions[key] = { ...sess, state: 'disconnected', confidence: 'high', evidence, source: 'lifecycle', stateSince: at, tabId: undefined };
+}
+
+type PanelMessage = { type: string; target?: string; sessionKey?: string; kind?: 'completed' | 'attention' | 'error' };
+
+chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
+  const msg = raw as ContentMessage | PanelMessage;
+  if ((msg as PanelMessage).target === 'offscreen') return false;
+  const tabId = sender.tab?.id;
+  const windowId = sender.tab?.windowId;
+  switch (msg.type) {
+    case 'observation': {
+      const m = msg as Extract<ContentMessage, { type: 'observation' }>;
+      void handleObservation(m.obs, m.url, m.title, tabId, windowId);
+      return false;
+    }
+    case 'heartbeat': {
+      const m = msg as Extract<ContentMessage, { type: 'heartbeat' }>;
+      if (tabId !== undefined) diagByTab.set(tabId, m.diag);
+      const key = sessionKeyFromUrl(m.url);
+      if (!key) return false;
+      void withState((s) => {
+        s.heartbeats[key] = Date.now();
+        if (tabId !== undefined) s.tabs[String(tabId)] = key;
+        const sess = s.sessions[key];
+        if (sess) { sess.lastSeenAt = Date.now(); sess.label = cleanTitle(m.title) || sess.label; sess.tabId = tabId; sess.windowId = windowId; }
+        if (!sess || m.diag.derived === 'unknown' || sess.state === 'disconnected') return sess?.state === 'disconnected' && m.diag.derived !== 'unknown';
+        if (sess.state === m.diag.derived || (sess.state === 'completed' && m.diag.derived === 'idle')) return false;
+        // Signals disagree (e.g. a page notification said "done" but the page still shows work): trust the live page.
+        return true;
+      }).then((resync) => {
+        // Re-sync after heartbeat loss, browser/SW restart or disagreeing signals, using the page's current view.
+        if (resync) void handleObservation({ state: m.diag.derived, source: 'dom-rule', confidence: 'medium', evidence: 'heartbeat-resync', at: Date.now() }, m.url, m.title, tabId, windowId);
+      });
+      return false;
+    }
+    case 'panel:get':
+      void withState((s) => s).then(async (s) => reply({ state: s, settings: await getSettings(), diag: Object.fromEntries(diagByTab) }));
+      return true;
+    case 'panel:focus':
+      void focusSession(String((msg as PanelMessage).sessionKey)).then(() => reply({ ok: true }));
+      return true;
+    case 'panel:test-sound':
+      void getSettings().then((st) => playSound((msg as PanelMessage).kind ?? 'completed', st.volume)).then(() => reply({ ok: true }));
+      return true;
+    case 'panel:test-notification':
+      void getSettings().then((st) =>
+        showSystemAlert({ id: `ad:test:${Date.now()}`, sessionKey: 'test', state: 'needs_approval', at: Date.now(), label: '테스트', read: false, renotifyCount: 0 }, { ...st, doNotDisturb: false }, false),
+      ).then(() => reply({ ok: true }));
+      return true;
+    case 'panel:mark-all-read':
+      void withState(async (s) => { for (const a of s.alerts) a.read = true; await refreshBadge(s); }).then(() => reply({ ok: true }));
+      return true;
+    case 'panel:forget':
+      void withState((s) => {
+        const key = String((msg as PanelMessage).sessionKey);
+        delete s.sessions[key]; delete s.lastNotified[key]; delete s.heartbeats[key];
+        s.alerts = s.alerts.filter((a) => a.sessionKey !== key);
+      }).then(() => reply({ ok: true }));
+      return true;
+  }
+  return false;
+});
+
+// ---------- focusing the source session ----------
+
+async function focusSession(sessionKey: string) {
+  const { sess } = await withState(async (s) => {
+    const sess = s.sessions[sessionKey];
+    for (const a of s.alerts) if (a.sessionKey === sessionKey) a.read = true;
+    if (sess) sess.acknowledged = true; // seen != resolved: state is left untouched
+    await refreshBadge(s);
+    return { sess };
+  });
+  if (!sess) return;
+  const tab = await findTabFor(sess);
+  if (tab?.id !== undefined) {
+    await chrome.tabs.update(tab.id, { active: true });
+    if (tab.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+  } else {
+    const created = await chrome.tabs.create({ url: sess.url });
+    if (created.windowId !== undefined) await chrome.windows.update(created.windowId, { focused: true });
+  }
+}
+
+/** Reuse an existing tab for this exact session instead of opening a duplicate. */
+async function findTabFor(sess: SessionRecord): Promise<chrome.tabs.Tab | undefined> {
+  if (sess.tabId !== undefined) {
+    const t = await chrome.tabs.get(sess.tabId).catch(() => undefined);
+    if (t?.url && sessionKeyFromUrl(t.url) === sess.sessionKey) return t;
+  }
+  const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+  return tabs.find((t) => t.url && sessionKeyFromUrl(t.url) === sess.sessionKey);
+}
+
+chrome.notifications.onClicked.addListener((id) => {
+  void chrome.notifications.clear(id);
+  if (!id.startsWith('ad:') || id.startsWith('ad:test:')) return;
+  const key = id.slice(3, id.lastIndexOf(':'));
+  void focusSession(key);
+});
+
+// ---------- tab lifecycle ----------
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void withState((s) => {
+    const key = s.tabs[String(tabId)];
+    delete s.tabs[String(tabId)];
+    diagByTab.delete(tabId);
+    if (key && !Object.values(s.tabs).includes(key)) markDisconnected(s, key, 'tab-closed', Date.now());
+  });
+});
+
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (info.discarded) {
+    void withState((s) => {
+      const key = s.tabs[String(tabId)];
+      if (key) markDisconnected(s, key, 'tab-discarded', Date.now());
+    });
+  }
+});
+
+// ---------- periodic checks (re-notify, heartbeat loss) ----------
+
+chrome.alarms.create('tick', { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name !== 'tick') return;
+  void withState(async (s, settings) => {
+    const now = Date.now();
+    for (const [key, sess] of Object.entries(s.sessions)) {
+      const hb = s.heartbeats[key] ?? 0;
+      if (sess.state !== 'disconnected' && sess.state !== 'unknown' && now - hb > HEARTBEAT_LOST_MS) {
+        s.sessions[key] = { ...sess, state: 'unknown', confidence: 'high', evidence: 'heartbeat-lost', source: 'lifecycle', stateSince: now };
+      }
+    }
+    if (settings.renotifyMinutes > 0) {
+      for (const al of s.alerts) {
+        const sess = s.sessions[al.sessionKey];
+        if (al.read || al.state === 'completed' || al.renotifyCount >= MAX_RENOTIFY) continue;
+        if (!sess || sess.state !== al.state) { al.renotifyCount = MAX_RENOTIFY; continue; } // resolved or unknown
+        const last = al.at + (al.renotifyCount + 1) * settings.renotifyMinutes * 60_000;
+        if (now >= last) {
+          al.renotifyCount++;
+          await showSystemAlert(al, settings, true);
+        }
+      }
+    }
+    await refreshBadge(s);
+  });
+});
+
+// ---------- startup / install ----------
+
+async function onStartup() {
+  // After a browser restart previous tabs are gone; their sessions are re-confirmed when content scripts report in.
+  await withState(async (s) => {
+    s.tabs = {};
+    const now = Date.now();
+    for (const [key, sess] of Object.entries(s.sessions)) {
+      if (sess.state !== 'disconnected') s.sessions[key] = { ...sess, state: 'unknown', confidence: 'high', evidence: 'browser-restarted', source: 'lifecycle', stateSince: now, tabId: undefined };
+    }
+    await refreshBadge(s);
+  });
+}
+chrome.runtime.onStartup.addListener(() => void onStartup());
+chrome.runtime.onInstalled.addListener(async () => {
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  // Inject into already-open Claude Code tabs so the user doesn't need to reload them.
+  const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+  for (const t of tabs) {
+    if (t.id === undefined) continue;
+    await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content/claude-main.js'], world: 'MAIN' }).catch(() => {});
+    await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content/claude-isolated.js'] }).catch(() => {});
+  }
+});

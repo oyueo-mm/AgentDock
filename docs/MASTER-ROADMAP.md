@@ -1,0 +1,23 @@
+# MASTER ROADMAP
+
+상태: ✅ 완료 · 🟡 진행/부분 · ⬜ 예정 · 🔎 실사용 검증 대기
+
+## Phase 0 — 핵심 기술 검증
+- ✅ 저장소·운영 문서·CI 초기화
+- ✅ 감지 방법 조사 ([research/phase0-detection.md](research/phase0-detection.md))
+- 🔎 Claude Code 웹 완료/승인 감지 (가상 페이지 통과, 실제 DOM 미검증)
+- 🔎 백그라운드 감지·시스템 알림·효과음
+- ✅ 설치 가능한 시제품 v0.1.0 (사이드 패널, 알림, 재알림, 방해 금지, 진단)
+
+## Phase 1 — 실사용 핵심
+- ⬜ 실사용 결과로 DOM 규칙 보정 (최우선)
+- ⬜ 프로젝트 등록·세션 연결(프로젝트 ↔ Claude 세션/ChatGPT/GitHub/Preview 링크)
+- ⬜ ChatGPT·Codex 빠른 전환(링크·기존 탭 활성화), 최소화(아이콘) 모드, 테마 수동 선택
+- ⬜ 서명된 GitHub Release 자동화 검증
+
+## Phase 2 — 멀티 바이브코딩
+- ⬜ 다음 지시문 대기열 · 잘못된 프로젝트 전송 방지 · 스마트 추천 · 명령 팔레트
+- ⬜ 작업 공간 저장/복원 · 창 배치 · 정체/연결 진단
+
+## Phase 3 — 생태계
+- ⬜ 생산성 분석 · 사용량(수동/공식 방식) · GitHub PR/CI · IdeaDock · SnapPrompt ([integrations/snapprompt.md](integrations/snapprompt.md))

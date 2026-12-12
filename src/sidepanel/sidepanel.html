@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>AgentDock</title>
+<link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+<header>
+  <strong>AgentDock</strong>
+  <span id="unread" class="pill" hidden></span>
+  <button id="readAll" class="ghost" title="모든 알림 읽음 처리">모두 읽음</button>
+</header>
+<main>
+  <ul id="sessions" class="sessions"></ul>
+  <p id="empty" class="muted" hidden>Claude Code 웹 세션(claude.ai/code)을 열면 여기에 표시됩니다.</p>
+
+  <details>
+    <summary>알림 · 소리</summary>
+    <div class="grid">
+      <label><input type="checkbox" id="soundEnabled" /> 효과음</label>
+      <label>음량 <input type="range" id="volume" min="0" max="1" step="0.05" /></label>
+      <label>재알림 간격(분, 0=끔) <input type="number" id="renotifyMinutes" min="0" max="60" /></label>
+      <label><input type="checkbox" id="doNotDisturb" /> 방해 금지 (기록만, 알림·소리 없음)</label>
+      <fieldset>
+        <legend>알림 받을 상태</legend>
+        <label><input type="checkbox" data-notify="completed" /> 완료</label>
+        <label><input type="checkbox" data-notify="needs_approval" /> 승인 대기</label>
+        <label><input type="checkbox" data-notify="needs_input" /> 응답 대기</label>
+        <label><input type="checkbox" data-notify="error" /> 오류</label>
+        <label><input type="checkbox" data-notify="limit_reached" /> 한도 도달</label>
+      </fieldset>
+      <div class="row">
+        <button data-sound="completed">완료음</button>
+        <button data-sound="attention">승인음</button>
+        <button data-sound="error">오류음</button>
+        <button id="testNotif">알림 테스트</button>
+      </div>
+    </div>
+  </details>
+
+  <details>
+    <summary>최근 알림</summary>
+    <ul id="history" class="history"></ul>
+  </details>
+
+  <details>
+    <summary>감지 진단</summary>
+    <p class="muted">대화 내용은 포함되지 않습니다. 감지가 이상하면 아래 내용을 복사해 전달해 주세요.</p>
+    <button id="copyDiag">진단 정보 복사</button>
+    <pre id="diag"></pre>
+  </details>
+</main>
+<script src="sidepanel.js"></script>
+</body>
+</html>

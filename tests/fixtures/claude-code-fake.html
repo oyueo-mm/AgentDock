@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- Synthetic stand-in for a Claude Code web session page. Contains no real data. -->
+<html><head><title>E2E fake session - Claude</title></head>
+<body><main id="m"><div id="composer"><button>Send</button></div></main>
+<script>
+  window.fake = {
+    working(on) { document.getElementById('stop')?.remove(); if (on) { const b = document.createElement('button'); b.id='stop'; b.setAttribute('aria-label','Stop'); b.textContent='■'; document.getElementById('composer').append(b); } },
+    approval(on) { document.getElementById('appr')?.remove(); if (on) { const d = document.createElement('div'); d.id='appr'; d.innerHTML='<button>Allow</button><button>Deny</button>'; document.getElementById('m').append(d); } },
+    notify(title, body) { new Notification(title, { body }); },
+  };
+</script></body></html>
