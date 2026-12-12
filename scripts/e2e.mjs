@@ -15,7 +15,7 @@ const ctx = await chromium.launchPersistentContext(await mkdtemp(path.join(tmpdi
   headless: true,
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
 });
-await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: fixture }));
+await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixture }));
 await ctx.grantPermissions(['notifications'], { origin: 'https://claude.ai' });
 
 let [sw] = ctx.serviceWorkers();
@@ -81,6 +81,26 @@ await step('page notification "finished" -> completed', async () => {
   await page.evaluate(() => window.fake.notify('Claude finished your task', ''));
   await waitFor('completed', async () => (await sessState()) === 'completed', 1500); // notification path is near-instant
   await page.evaluate(() => window.fake.working(false));
+});
+await step('sidebar: background project running -> completed alert (single tab watches all projects)', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('project working', async () => (await state()).sessions[pk]?.state === 'working');
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('project completed', async () => (await state()).sessions[pk]?.state === 'completed');
+  const s = await state();
+  assert.equal(s.sessions[pk].label, 'Fake Project A');
+  assert.equal(s.alerts.filter((a) => a.sessionKey === pk && a.state === 'completed').length, 1);
+});
+await step('sidebar: project waiting for user -> needs_input alert', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await page.evaluate(() => window.fake.project('1개 스레드가 내 응답을 기다리고 있습니다'));
+  await waitFor('project waiting', async () => (await state()).sessions[pk]?.state === 'needs_input');
+  assert.ok((await state()).alerts.some((a) => a.sessionKey === pk && a.state === 'needs_input'));
+  await page.evaluate(() => window.fake.project(''));
+});
+await step('usage label captured on heartbeat', async () => {
+  await waitFor('usage', async () => (await state()).usage?.label?.includes('12%'), 20000);
 });
 await step('no duplicate tab when focusing an open session', async () => {
   const panel = await ctx.newPage();

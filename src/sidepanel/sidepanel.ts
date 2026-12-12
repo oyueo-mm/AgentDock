@@ -18,11 +18,21 @@ function send<T = unknown>(msg: object): Promise<T> {
   return chrome.runtime.sendMessage(msg) as Promise<T>;
 }
 
+const QUIET: SessionState[] = ['idle', 'disconnected'];
+
 function renderSessions(sessions: SessionRecord[]) {
-  const ul = $('sessions');
-  ul.replaceChildren();
   $('empty').hidden = sessions.length > 0;
   sessions.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || b.stateSince - a.stateSince);
+  const active = sessions.filter((s) => !QUIET.includes(s.state));
+  const quiet = sessions.filter((s) => QUIET.includes(s.state));
+  renderList($('sessions'), active);
+  renderList($('quiet'), quiet);
+  $('quietBox').hidden = quiet.length === 0;
+  $('quietSummary').textContent = `대기·연결 끊김 ${quiet.length}개`;
+}
+
+function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
+  ul.replaceChildren();
   for (const s of sessions) {
     const li = document.createElement('li');
     li.className = `s-${s.state}${s.acknowledged ? '' : ' unack'}`;
@@ -94,6 +104,9 @@ async function load() {
   lastDiag = r.diag;
   renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
+  const usage = r.state.usage;
+  $('usage').hidden = !usage;
+  if (usage) $('usage').textContent = `${usage.label} (${ago(usage.at)} 확인)`;
   $('diag').textContent = JSON.stringify(
     { version: chrome.runtime.getManifest().version, ua: navigator.userAgent, tabs: Object.values(lastDiag).map(({ url: _u, ...d }) => d), sessions: Object.values(r.state.sessions).map(({ label: _l, url: _u, ...rest }) => rest) },
     null,

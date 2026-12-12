@@ -13,7 +13,12 @@
   <button id="readAll" class="ghost" title="모든 알림 읽음 처리">모두 읽음</button>
 </header>
 <main>
+  <p id="usage" class="usage muted" hidden></p>
   <ul id="sessions" class="sessions"></ul>
+  <details id="quietBox" hidden>
+    <summary id="quietSummary"></summary>
+    <ul id="quiet" class="sessions"></ul>
+  </details>
   <p id="empty" class="muted" hidden>Claude Code 웹 세션(claude.ai/code)을 열면 여기에 표시됩니다.</p>
 
   <details>

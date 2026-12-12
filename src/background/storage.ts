@@ -1,4 +1,4 @@
-import type { AlertRecord, SessionRecord, SessionState, Settings } from '../core/types';
+import type { AlertRecord, SessionRecord, SessionState, Settings, UsageSnapshot } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 
 export interface PersistedState {
@@ -10,6 +10,7 @@ export interface PersistedState {
   /** sessionKey -> last heartbeat time. */
   heartbeats: Record<string, number>;
   lastAlertAt: Record<string, number>;
+  usage?: UsageSnapshot;
 }
 
 const EMPTY: PersistedState = { sessions: {}, lastNotified: {}, alerts: [], tabs: {}, heartbeats: {}, lastAlertAt: {} };

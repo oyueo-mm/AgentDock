@@ -57,6 +57,12 @@ export interface AlertRecord {
   renotifyCount: number;
 }
 
+export interface UsageSnapshot {
+  /** Verbatim text of claude.ai's usage button. Not converted to tokens. */
+  label: string;
+  at: number;
+}
+
 export interface Settings {
   enabled: boolean;
   volume: number; // 0..1
@@ -80,8 +86,9 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /** Messages content script -> service worker. */
 export type ContentMessage =
-  | { type: 'observation'; url: string; title: string; obs: Observation }
-  | { type: 'heartbeat'; url: string; title: string; diag: DetectorDiagnostics };
+  /** remote=true: the session is not the one shown in the sending tab (seen in the sidebar). */
+  | { type: 'observation'; url: string; title: string; obs: Observation; remote?: boolean }
+  | { type: 'heartbeat'; url: string; title: string; diag: DetectorDiagnostics; remote: Array<{ url: string; name: string; state: SessionState }>; usage: string | null };
 
 export interface DetectorDiagnostics {
   /** rule id -> currently matching? */
@@ -90,6 +97,9 @@ export interface DetectorDiagnostics {
   notificationHookInstalled: boolean;
   pageNotificationsSeen: number;
   notificationPermission: string;
+  sidebarEntries: number;
+  sidebarStates: Record<string, number>;
+  pageDetector: boolean;
   url: string;
 }
 

@@ -1,6 +1,6 @@
 import { applyObservation, cleanTitle, isNotifyState, STATE_LABEL_KO, type NotifyState } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
-import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, Settings } from '../core/types';
+import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings } from '../core/types';
 import { soundFor } from '../offscreen/tones';
 import { playSound } from './sound';
 import { getSettings, withState, type PersistedState } from './storage';
@@ -52,11 +52,12 @@ async function refreshBadge(s: PersistedState) {
 
 // ---------- observations ----------
 
-async function handleObservation(obs: Observation, url: string, title: string, tabId?: number, windowId?: number) {
+async function handleObservation(obs: Observation, url: string, title: string, tabId?: number, windowId?: number, remote = false) {
   const sessionKey = sessionKeyFromUrl(url);
   if (!sessionKey) return;
   await withState(async (s, settings) => {
     // The tab switched sessions (SPA navigation): the old session lost its tab.
+    if (remote) { tabId = undefined; windowId = undefined; }
     if (tabId !== undefined) {
       const prevKey = s.tabs[String(tabId)];
       if (prevKey && prevKey !== sessionKey) markDisconnected(s, prevKey, 'tab-navigated-away', obs.at);
@@ -70,6 +71,26 @@ async function handleObservation(obs: Observation, url: string, title: string, t
     if (res.changed && !isNotifyState(res.session.state)) resolveAlerts(s, sessionKey);
     await refreshBadge(s);
   });
+}
+
+/** Sidebar entries seen by any Claude Code tab: refresh liveness and re-sync unknown ones. */
+async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string; state: SessionState }>, usage: string | null) {
+  const now = Date.now();
+  const resync = await withState((s) => {
+    if (usage) s.usage = { label: usage, at: now };
+    const out: typeof entries = [];
+    for (const e of entries) {
+      const key = sessionKeyFromUrl(e.url);
+      if (!key) continue;
+      s.heartbeats[key] = now;
+      const sess = s.sessions[key];
+      if (sess && (sess.state === 'unknown' || sess.state === 'disconnected') && e.state !== 'unknown') out.push(e);
+    }
+    return out;
+  });
+  for (const e of resync) {
+    await handleObservation({ state: e.state, source: 'dom-rule', confidence: 'medium', evidence: 'sidebar:resync', at: now }, e.url, e.name, undefined, undefined, true);
+  }
 }
 
 /** When the session leaves an attention state, its alerts are resolved (no more re-notify). */
@@ -94,13 +115,14 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   switch (msg.type) {
     case 'observation': {
       const m = msg as Extract<ContentMessage, { type: 'observation' }>;
-      void handleObservation(m.obs, m.url, m.title, tabId, windowId);
+      void handleObservation(m.obs, m.url, m.title, tabId, windowId, m.remote === true);
       return false;
     }
     case 'heartbeat': {
       const m = msg as Extract<ContentMessage, { type: 'heartbeat' }>;
       if (tabId !== undefined) diagByTab.set(tabId, m.diag);
       const key = sessionKeyFromUrl(m.url);
+      void handleRemoteHeartbeat(m.remote ?? [], m.usage);
       if (!key) return false;
       void withState((s) => {
         s.heartbeats[key] = Date.now();

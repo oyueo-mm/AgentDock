@@ -2,9 +2,12 @@ import { classifyNotificationText } from '../core/classify';
 import type { ContentMessage, DetectorDiagnostics, Observation } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import { DomStateTracker, deriveState, evaluateRules } from '../adapters/claude-code-web/detector';
+import { parseSidebar, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
 
 const MARK = '__agentdock_notif__';
 let tracker = new DomStateTracker();
+const sidebar = new SidebarTracker();
+let sidebarEntries: SidebarEntry[] = [];
 let lastMatches: Record<string, boolean> = {};
 let pageNotificationsSeen = 0;
 let minWorkingMs = DEFAULT_SETTINGS.minWorkingMsForCompletion;
@@ -30,12 +33,26 @@ function emit(obs: Observation) {
   send({ type: 'observation', url: location.href, title: document.title, obs });
 }
 
+/**
+ * A project root page (/code/project/chan_X without ?thread=) shows the project
+ * chat, whose composer says nothing about the project's threads; the sidebar
+ * covers project status, so the page-level DOM detector is skipped there.
+ */
+function pageDetectorApplies(): boolean {
+  const u = new URL(location.href);
+  if (/^\/code\/session_/.test(u.pathname)) return true;
+  return /^\/code\/project\//.test(u.pathname) && u.searchParams.has('thread');
+}
+
 function diagnostics(): DetectorDiagnostics {
   return {
     rules: lastMatches,
     derived: tracker.state,
     notificationHookInstalled: document.documentElement.dataset.agentdockHook === '1',
     pageNotificationsSeen,
+    sidebarEntries: sidebarEntries.length,
+    sidebarStates: sidebarEntries.reduce<Record<string, number>>((m, e) => ((m[e.state] = (m[e.state] ?? 0) + 1), m), {}),
+    pageDetector: pageDetectorApplies(),
     notificationPermission: typeof Notification === 'function' ? Notification.permission : 'unsupported',
     url: location.href,
   };
@@ -45,7 +62,7 @@ let lastHref = location.href;
 function checkNavigation() {
   if (location.href === lastHref) return;
   lastHref = location.href;
-  emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'spa-navigation', at: Date.now() });
+  if (pageDetectorApplies()) emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'spa-navigation', at: Date.now() });
   tracker = new DomStateTracker();
 }
 
@@ -57,9 +74,16 @@ function evaluate() {
   if (scheduled !== null) { clearTimeout(scheduled); scheduled = null; }
   lastEval = Date.now();
   checkNavigation();
-  lastMatches = evaluateRules(document);
-  const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, now: Date.now() });
-  if (obs) emit(obs);
+  const now = Date.now();
+  if (pageDetectorApplies()) {
+    lastMatches = evaluateRules(document);
+    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, now });
+    if (obs) emit(obs);
+  }
+  sidebarEntries = parseSidebar(document, location.origin);
+  for (const c of sidebar.diff(sidebarEntries)) {
+    send({ type: 'observation', url: c.url, title: c.name, remote: true, obs: { state: c.state, source: 'dom-rule', confidence: 'medium', evidence: c.evidence, at: now } });
+  }
 }
 
 /**
@@ -90,10 +114,14 @@ window.addEventListener('message', (ev) => {
 // SPA navigation is also caught on every DOM mutation via checkNavigation().
 setInterval(() => {
   checkNavigation();
-  send({ type: 'heartbeat', url: location.href, title: document.title, diag: diagnostics() });
+  heartbeat();
 }, 15000);
 
-document.addEventListener('freeze', () => emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'page-frozen', at: Date.now() }));
+function heartbeat() {
+  send({ type: 'heartbeat', url: location.href, title: document.title, diag: diagnostics(), remote: sidebar.current(sidebarEntries), usage: parseUsage(document) });
+}
+
+document.addEventListener('freeze', () => pageDetectorApplies() && emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'page-frozen', at: Date.now() }));
 document.addEventListener('resume', () => { tracker = new DomStateTracker(); schedule(); });
 
 chrome.runtime.onMessage.addListener((msg: { type?: string }, _sender, reply) => {
@@ -101,6 +129,6 @@ chrome.runtime.onMessage.addListener((msg: { type?: string }, _sender, reply) =>
   return false;
 });
 
-emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'page-loaded', at: Date.now() });
-send({ type: 'heartbeat', url: location.href, title: document.title, diag: diagnostics() });
-schedule();
+if (pageDetectorApplies()) emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'page-loaded', at: Date.now() });
+evaluate();
+heartbeat();

@@ -33,3 +33,4 @@ fieldset { border: 1px solid var(--line); border-radius: 4px; display: flex; fle
 .history li.unread { font-weight: 600; }
 pre { white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; background: var(--hover); padding: 6px; }
 @keyframes pulse { 50% { opacity: .35; } }
+.usage { font-size: 11px; margin: 4px 0 6px; }
