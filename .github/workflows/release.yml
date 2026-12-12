@@ -1,11 +1,20 @@
 name: Release
+# Two ways to release the current manifest version:
+#  - push a tag vX.Y.Z, or
+#  - run this workflow manually on main (workflow_dispatch) — it creates the tag itself.
+# Fork PRs can't trigger either path.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
+    if: github.repository == 'oyueo-mm/AgentDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,9 +22,15 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck && npm test && npm run build && npm run check:permissions
-      - name: Verify tag matches manifest version
-        run: test "v$(node -p "require('./dist/manifest.json').version")" = "$GITHUB_REF_NAME"
+      - name: Resolve tag from manifest
+        id: v
+        run: echo "tag=v$(node -p "require('./dist/manifest.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Tag must match manifest (tag push) / must not exist yet (manual)
+        env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ steps.v.outputs.tag }}' }
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then test "$TAG" = "$GITHUB_REF_NAME"; 
+          elif gh release view "$TAG" >/dev/null 2>&1; then echo "::error::$TAG already released; bump the manifest version"; exit 1; fi
       - run: npm run zip
       - name: Publish GitHub Release (pre-release while < 1.0)
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" release/*.zip --title "AgentDock $GITHUB_REF_NAME" --generate-notes --prerelease
+        env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ steps.v.outputs.tag }}' }
+        run: gh release create "$TAG" release/*.zip --target "$GITHUB_SHA" --title "AgentDock $TAG" --generate-notes --prerelease
