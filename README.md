@@ -1,3 +1,40 @@
 # AgentDock
 
-Browser extension for managing Claude Code web sessions. Work in progress.
+Claude Code 웹 세션의 **작업 완료**와 **승인·응답 요청**을 감지하고, 시스템 알림과 효과음으로 알려 주는 Chrome/Edge 확장 프로그램입니다.
+여러 프로젝트와 AI 세션을 오가는 1인 개발자의 대기 시간과 맥락 전환을 줄이는 것이 목표입니다.
+
+> 현재 버전은 **v0.1.0 (Phase 0 시제품)** 입니다. 실제 claude.ai 화면에서의 감지 정확도는 아직 검증 중입니다. 검증 항목은 [docs/verification/manual-checklist.md](docs/verification/manual-checklist.md)를 참고하세요.
+
+## 설치 (Windows Chrome / Edge, 개발자 모드)
+
+1. [Releases](https://github.com/oyueo-mm/AgentDock/releases) 또는 PR의 CI 아티팩트에서 `agentdock-x.y.z.zip`을 내려받아 압축을 풉니다.
+2. `chrome://extensions` (Edge: `edge://extensions`) → **개발자 모드** 켜기 → **압축해제된 확장 프로그램 로드** → 압축을 푼 폴더 선택.
+3. claude.ai/code 탭을 하나 열어 두세요(다른 탭을 보고 있어도 됩니다).
+4. 툴바의 AgentDock 아이콘을 누르면 사이드 패널이 열립니다. **알림·소리 → 완료음/승인음/알림 테스트**로 소리와 Windows 알림을 확인하세요.
+5. (권장) claude.ai 설정 → 일반 → 알림을 켜 두면, claude.ai가 직접 보내는 알림 신호도 함께 활용해 더 정확해집니다.
+
+## 동작 방식
+
+| 신호 | 내용 | 신뢰도 |
+| --- | --- | --- |
+| 사이드바 상태 | claude.ai/code 왼쪽 사이드바의 프로젝트 `실행 중` / `응답을 기다리고 있습니다` 표시 → **탭 하나로 모든 프로젝트 감시** | 높음 (실제 화면 라벨 확인) |
+| 페이지 알림 | claude.ai가 스스로 띄우는 웹 알림을 관찰(차단·변경 없음)하고 문구로 상태 분류 | 높음 |
+| DOM 규칙 | 중지 버튼, 승인/거부 버튼, 한도·오류 배너의 **버튼 라벨/역할만** 확인 | 중간 |
+| 탭 수명주기 | 탭 닫힘·절전(discard)·동결·하트비트 끊김 → `연결 끊김`/`확인 불가` | 높음 |
+
+- 대화 내용은 저장하거나 전송하지 않습니다. 외부 서버로 보내는 데이터가 없습니다.
+- 권한: `notifications, storage, offscreen, alarms, sidePanel, scripting` + 호스트 `https://claude.ai/*` 만 사용합니다. ([권한 정책](docs/policies/permissions.md))
+- 확실하지 않은 상태는 `확인 불가`로 표시하고, 탭 닫힘을 `완료`로 판단하지 않습니다.
+
+## 개발
+
+```bash
+npm ci
+npm run check      # 타입 검사 + 단위 테스트 + 빌드 + 권한 검사
+npm run test:e2e   # 빌드된 확장을 Chrome에 로드해 가상 페이지로 E2E (CHROME_PATH=Chrome for Testing)
+npm run zip        # release/agentdock-<version>.zip
+```
+
+문서: [로드맵](docs/MASTER-ROADMAP.md) · [기술 조사](docs/research/phase0-detection.md) · [결정 기록](docs/DECISIONS.md) · [보안·개인정보](docs/policies/security-privacy.md)
+
+라이선스: 미정 (결정 전까지 별도 라이선스 없음).

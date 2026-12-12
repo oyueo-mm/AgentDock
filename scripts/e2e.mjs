@@ -1,0 +1,144 @@
+// End-to-end test: loads the built extension into Chrome and drives a SYNTHETIC
+// claude.ai page (served locally via request interception — nothing is sent to claude.ai).
+// It verifies the extension plumbing, NOT the real Claude Code DOM (that needs a logged-in user).
+import { chromium } from 'playwright-core';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const ext = path.resolve('dist');
+const fixture = await readFile('tests/fixtures/claude-code-fake.html', 'utf8');
+const executablePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
+const ctx = await chromium.launchPersistentContext(await mkdtemp(path.join(tmpdir(), 'ad-')), {
+  executablePath,
+  headless: true,
+  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
+});
+await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixture }));
+await ctx.grantPermissions(['notifications'], { origin: 'https://claude.ai' });
+
+let [sw] = ctx.serviceWorkers();
+sw ??= await ctx.waitForEvent('serviceworker');
+const state = () => sw.evaluate(async () => (await chrome.storage.local.get('state')).state ?? { sessions: {}, alerts: [] });
+const notifIds = () => sw.evaluate(() => new Promise((r) => chrome.notifications.getAll((n) => r(Object.keys(n)))));
+async function waitFor(desc, fn, ms = 8000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timeout: ${desc}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+const key = 'claude-code-web:session_e2e1';
+const sessState = async () => (await state()).sessions[key]?.state;
+const results = [];
+async function step(name, fn) {
+  const t0 = Date.now();
+  try { await fn(); results.push(`ok   ${name} (${Date.now() - t0}ms)`); }
+  catch (e) { results.push(`FAIL ${name}: ${e.message}`); }
+}
+
+// Speed up: completion threshold 1s.
+await sw.evaluate(() => chrome.storage.local.set({ settings: { minWorkingMsForCompletion: 1000, completionConfirmMs: 300 } }));
+
+const page = await ctx.newPage();
+await page.goto('https://claude.ai/code/session_e2e1');
+
+await step('session registered as idle', () => waitFor('idle', async () => (await sessState()) === 'idle'));
+await step('working detected', async () => { await page.evaluate(() => window.fake.working(true)); await waitFor('working', async () => (await sessState()) === 'working'); });
+await step('completion detected + one alert + system notification', async () => {
+  await new Promise((r) => setTimeout(r, 1200));
+  const t0 = Date.now();
+  await page.evaluate(() => window.fake.working(false));
+  await waitFor('completed', async () => (await sessState()) === 'completed');
+  const latency = Date.now() - t0;
+  const s = await state();
+  assert.equal(s.alerts.filter((a) => a.sessionKey === key && a.state === 'completed').length, 1);
+  assert.ok((await notifIds()).some((id) => id.startsWith(`ad:${key}:`)), 'system notification shown');
+  results.push(`     completion latency (DOM change -> state): ${latency}ms`);
+});
+await step('label from title', async () => assert.equal((await state()).sessions[key].label, 'E2E fake session'));
+await step('approval detected', async () => {
+  await page.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('needs_approval', async () => (await sessState()) === 'needs_approval');
+  assert.equal((await state()).sessions[key].acknowledged, false);
+});
+await step('page web-notification hook classifies approval text', async () => {
+  const before = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.notify('Claude needs your permission', 'Approve running tests?'));
+  await new Promise((r) => setTimeout(r, 800));
+  const s = await state();
+  assert.equal(s.sessions[key].source, 'page-notification');
+  assert.equal(s.alerts.length, before, 'same pending approval must not alert twice');
+});
+await step('approval resolved -> working (alert resolved)', async () => {
+  await page.evaluate(() => window.fake.approval(false));
+  await waitFor('working', async () => (await sessState()) === 'working');
+});
+await step('page notification "finished" -> completed', async () => {
+  await page.evaluate(() => window.fake.notify('Claude finished your task', ''));
+  await waitFor('completed', async () => (await sessState()) === 'completed', 1500); // notification path is near-instant
+  await page.evaluate(() => window.fake.working(false));
+});
+await step('sidebar: background project running -> completed alert (single tab watches all projects)', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('project working', async () => (await state()).sessions[pk]?.state === 'working');
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('project completed', async () => (await state()).sessions[pk]?.state === 'completed');
+  const s = await state();
+  assert.equal(s.sessions[pk].label, 'Fake Project A');
+  assert.equal(s.alerts.filter((a) => a.sessionKey === pk && a.state === 'completed').length, 1);
+});
+await step('sidebar: project waiting for user -> needs_input alert', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await page.evaluate(() => window.fake.project('1개 스레드가 내 응답을 기다리고 있습니다'));
+  await waitFor('project waiting', async () => (await state()).sessions[pk]?.state === 'needs_input');
+  assert.ok((await state()).alerts.some((a) => a.sessionKey === pk && a.state === 'needs_input'));
+  await page.evaluate(() => window.fake.project(''));
+});
+await step('usage label captured on heartbeat', async () => {
+  await waitFor('usage', async () => (await state()).usage?.label?.includes('12%'), 20000);
+});
+await step('no duplicate tab when focusing an open session', async () => {
+  const panel = await ctx.newPage();
+  const extId = new URL(sw.url()).host;
+  await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  const before = ctx.pages().length;
+  await panel.evaluate((k) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: k }), key);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(ctx.pages().length, before);
+  const s = await state();
+  assert.ok(s.alerts.filter((a) => a.sessionKey === key).every((a) => a.read), 'alerts marked read');
+  assert.equal(s.sessions[key].state, 'completed', 'reading does not change state');
+  await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:test-sound', kind: 'attention' }));
+  const ctxs = await sw.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }));
+  assert.equal(ctxs.length, 1, 'offscreen audio document created');
+  await panel.close();
+});
+await step('tab closed while working -> disconnected, never completed', async () => {
+  await page.evaluate(() => window.fake.working(true));
+  await waitFor('working', async () => (await sessState()) === 'working');
+  await waitFor('working', async () => (await sessState()) === 'working');
+  const before = (await state()).alerts.length;
+  const t0 = Date.now();
+  await page.close();
+  await waitFor('disconnected', async () => (await sessState()) === 'disconnected', 15000);
+  results.push(`     close -> disconnected: ${Date.now() - t0}ms`);
+  assert.equal((await state()).alerts.length, before);
+});
+await step('SPA navigation splits sessions', async () => {
+  const p = await ctx.newPage();
+  await p.goto('https://claude.ai/code/session_e2e2');
+  await waitFor('s2', async () => (await state()).sessions['claude-code-web:session_e2e2']);
+  await p.evaluate(() => history.pushState({}, '', '/code/session_e2e3'));
+  await p.evaluate(() => window.fake.working(true));
+  await waitFor('s3 working', async () => (await state()).sessions['claude-code-web:session_e2e3']?.state === 'working');
+  assert.equal((await state()).sessions['claude-code-web:session_e2e2'].state, 'disconnected');
+});
+
+await ctx.close();
+console.log(results.join('\n'));
+if (results.some((r) => r.startsWith('FAIL'))) process.exit(1);

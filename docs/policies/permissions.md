@@ -1,0 +1,14 @@
+# 브라우저 권한 정책
+
+| 권한 | 용도 |
+| --- | --- |
+| `notifications` | 완료/승인 시스템 알림 |
+| `storage` | 세션 상태·설정·알림 기록 로컬 저장 |
+| `offscreen` | 효과음 재생(오디오는 SW에서 불가) |
+| `alarms` | 재알림·하트비트 점검(1분 주기) |
+| `sidePanel` | 사이드 패널 UI |
+| `scripting` | 설치/업데이트 직후 이미 열린 claude.ai/code 탭에 감지 스크립트 주입 |
+| 호스트 `https://claude.ai/*` | 콘텐츠 스크립트(`/code*`에만 주입), claude.ai 탭 URL 조회 |
+
+- 사용하지 않음: `tabs`, `<all_urls>`, `history`, `cookies`, `webRequest`, `debugger`.
+- 확대 절차: 사용자 승인 → `scripts/check-permissions.mjs` 허용목록과 이 문서를 같은 PR에서 수정. ChatGPT/Codex 연동 시 해당 호스트는 `optional_host_permissions`로 사용자가 켤 때만 요청하는 방식 우선.

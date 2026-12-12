@@ -1,0 +1,31 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run check:permissions
+      - name: Install Chrome for Testing (branded Chrome no longer allows --load-extension)
+        id: chrome
+        run: echo "path=$(npx -y @puppeteer/browsers@3.3.2 install chrome@stable --path $RUNNER_TEMP/cft | tail -1 | cut -d' ' -f2-)" >> "$GITHUB_OUTPUT"
+      - name: E2E (synthetic page, no real claude.ai traffic)
+        run: npm run test:e2e
+        env: { CHROME_PATH: '${{ steps.chrome.outputs.path }}' }
+      - run: npm run zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentdock-extension
+          path: release/*.zip
+          retention-days: 14
