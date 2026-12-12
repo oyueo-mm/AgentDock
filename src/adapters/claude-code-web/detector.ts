@@ -23,7 +23,7 @@ function isVisible(el: Element): boolean {
   return true;
 }
 
-export function evaluateRules(doc: Document, rules: DomRule[] = CLAUDE_CODE_WEB_RULES): Record<string, boolean> {
+export function evaluateRules(doc: ParentNode, rules: DomRule[] = CLAUDE_CODE_WEB_RULES): Record<string, boolean> {
   const out: Record<string, boolean> = {};
   for (const rule of rules) {
     let hit = false;

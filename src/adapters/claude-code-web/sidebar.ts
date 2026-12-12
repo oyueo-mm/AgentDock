@@ -22,19 +22,20 @@ export interface SidebarEntry {
   evidence: string;
 }
 
-const WAITING = /(\d+)\s*개\s*스레드가\s*내\s*응답을\s*기다리고|(\d+)\s+threads?\s+(?:is |are )?waiting for (?:your|you)|waiting for your (?:response|reply|input)|응답을 기다리고/i;
-const RUNNING = /실행\s*중|\brunning\b|in progress|진행\s*중/i;
 // "<project>, 읽지 않은 메시지" (observed 2026-12-12): the project has a reply the user has not opened.
-const UNREAD = /읽지\s*않은\s*메시지|unread/i;
+// Anchored versions: the status must be the whole text after the last comma.
+const WAITING_STATUS = /^(?:(\d+)\s*개\s*스레드가\s*내\s*응답을\s*기다리고\s*있습니다|(\d+)\s+threads?\s+(?:is |are )?waiting for (?:your|you)(?: response| reply| input)?|waiting for your (?:response|reply|input))$/i;
+const RUNNING_STATUS = /^(실행\s*중|running|in progress)$/i;
+const UNREAD_STATUS = /^(읽지\s*않은\s*메시지|unread(?: messages?)?)$/i;
 
 function accessibleLabel(el: Element): string {
   return (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** Strip the status suffix to get a display name. Status text is not stored. */
-function baseName(label: string): string {
-  const i = label.indexOf(',');
-  const head = i > 0 ? label.slice(0, i) : label;
+function baseName(label: string, hasStatus: boolean): string {
+  const i = label.lastIndexOf(',');
+  const head = hasStatus && i > 0 ? label.slice(0, i) : label;
   // Session rows append environment/PR info: "<title> 클라우드 · 병합됨 · 풀 리퀘스트 2개".
   return head.replace(/\s+(클라우드|로컬|cloud|local)(\s*·.*)?$/i, '').trim().slice(0, 80);
 }
@@ -48,16 +49,18 @@ export function parseSidebar(doc: Document, origin = 'https://claude.ai'): Sideb
     const label = accessibleLabel(a);
     if (!label) continue;
     const kind = href.startsWith('/code/project/') ? 'project' : 'session';
-    const status = label.slice(label.indexOf(',') + 1);
+    // The status is the part after the LAST comma (names may contain commas) and must be the whole suffix.
+    const comma = label.lastIndexOf(',');
+    const status = comma > 0 ? label.slice(comma + 1).trim() : '';
     let signal: SidebarSignal = { kind: 'none' };
     let evidence = 'sidebar:no-status';
-    const w = label.includes(',') ? WAITING.exec(status) : null;
+    const w = status ? WAITING_STATUS.exec(status) : null;
     if (w) { signal = { kind: 'waiting', count: Number(w[1] ?? w[2] ?? 1) || 1 }; evidence = 'sidebar:waiting-for-user'; }
-    else if (label.includes(',') && RUNNING.test(status)) { signal = { kind: 'running' }; evidence = 'sidebar:running'; }
-    else if (label.includes(',') && UNREAD.test(status)) { signal = { kind: 'unread' }; evidence = 'sidebar:unread'; }
+    else if (status && RUNNING_STATUS.test(status)) { signal = { kind: 'running' }; evidence = 'sidebar:running'; }
+    else if (status && UNREAD_STATUS.test(status)) { signal = { kind: 'unread' }; evidence = 'sidebar:unread'; }
     const state = stateForSignal(signal);
     const url = origin + href;
-    if (!out.has(url)) out.set(url, { url, kind, name: baseName(label), state, signal, evidence });
+    if (!out.has(url)) out.set(url, { url, kind, name: baseName(label, signal.kind !== 'none'), state, signal, evidence });
   }
   return [...out.values()];
 }

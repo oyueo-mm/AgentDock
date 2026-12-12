@@ -1,7 +1,7 @@
 import { alertGroup, applyObservation, cleanTitle, type NotifyState } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings, ThreadInfo } from '../core/types';
-import { applySidebarSignal, stateForSignal, type SidebarSignal } from '../core/project-signal';
+import { acknowledgeProject, applySidebarSignal, stateForSignal, type SidebarSignal } from '../core/project-signal';
 import { projectKeyOf } from '../core/alert-policy';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
@@ -98,21 +98,24 @@ async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat:
   if (d.sound) await playSound(soundFor(state), settings.volume).catch(() => {});
 }
 
-/** The user is looking at this thread (or at the project the event belongs to) right now. */
-async function isViewing(alert: AlertRecord): Promise<boolean> {
+/** Session key of the active tab in the focused window, if it is a Claude Code page. */
+async function activeKey(): Promise<string | null> {
   try {
     const win = await chrome.windows.getLastFocused();
-    if (!win.focused) return false;
+    if (!win.focused) return null;
     const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-    const key = tab?.url ? sessionKeyFromUrl(tab.url) : null;
-    if (!key) return false;
-    const targetKey = alert.targetUrl ? sessionKeyFromUrl(alert.targetUrl) : null;
-    if (key === alert.sessionKey || (targetKey && key === targetKey)) return true;
-    // A project-level event while the project page itself (no specific thread) is open.
-    return alert.sessionKey === projectKeyOf(alert.sessionKey) && key === alert.sessionKey;
+    return tab?.url ? sessionKeyFromUrl(tab.url) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** The user is looking at this thread (or at the project page the event belongs to) right now. */
+async function isViewing(alert: AlertRecord): Promise<boolean> {
+  const key = await activeKey();
+  if (!key) return false;
+  const targetKey = alert.targetUrl ? sessionKeyFromUrl(alert.targetUrl) : null;
+  return key === alert.sessionKey || (targetKey !== null && key === targetKey);
 }
 
 /** "대기열 N개" hint on completion alerts: the next instruction is ready to go. */
@@ -136,6 +139,9 @@ async function handleObservation(obs: Observation, url: string, title: string, t
   const sessionKey = sessionKeyFromUrl(url);
   if (!sessionKey) return;
   await threadsReady; // after a service-worker restart, thread names must be back before labelling alerts
+  const reporter = tabId !== undefined ? `tab:${tabId}` : 'default';
+  // The user started work on this thread themselves (its tab is in front of them).
+  const userActed = !signal && obs.state === 'working' && obs.source === 'dom-rule' && sessionKey.includes('?thread=') && (await activeKey()) === sessionKey;
   await withState(async (s, settings) => {
     // The tab switched sessions (SPA navigation): the old session lost its tab.
     if (remote) { tabId = undefined; windowId = undefined; }
@@ -148,12 +154,12 @@ async function handleObservation(obs: Observation, url: string, title: string, t
     let reason = obs.evidence;
     if (signal) {
       // Sidebar: the alert is decided by signal generation, persisted across tabs/reloads/updates.
-      const r = applySidebarSignal(s.projectSignals?.[sessionKey], signal, obs.at);
+      const r = applySidebarSignal(s.projectSignals?.[sessionKey], signal, obs.at, reporter);
       if (!r.applied) { s.heartbeats[sessionKey] = Math.max(s.heartbeats[sessionKey] ?? 0, obs.at); return; }
       s.projectSignals = { ...(s.projectSignals ?? {}), [sessionKey]: r.next };
       // The user caught up with this project: whatever comes next is a new event, so the
       // thread/project pairing window must not swallow it.
-      if (signal.kind === 'none') for (const k of ['completed', 'attention', 'problem']) delete s.lastAlertAt[`${sessionKey}|${k}`];
+      if (signal.kind === 'none' && !r.next.unreadAnnounced && r.next.waitingAnnounced === 0) for (const k of ['completed', 'attention', 'problem']) delete s.lastAlertAt[`${sessionKey}|${k}`];
       // A session open in a tab is tracked by its own page detector (finer: approvals, replies);
       // its sidebar row must not overwrite that state or alert a second time.
       if (!sessionKey.includes('/code/project/') && Object.values(s.tabs).includes(sessionKey)) {
@@ -169,6 +175,11 @@ async function handleObservation(obs: Observation, url: string, title: string, t
       return;
     } else {
       reason = REASON[obs.evidence] ?? obs.evidence;
+    }
+    if (userActed && prev?.state !== 'working') {
+      const pk = projectKeyOf(sessionKey);
+      const ack = acknowledgeProject(s.projectSignals?.[pk], true);
+      if (ack) s.projectSignals = { ...(s.projectSignals ?? {}), [pk]: ack };
     }
     const res = applyObservation(prev, { sessionKey, url, title, tabId, windowId }, obs, settings, s.lastNotified[sessionKey] ?? null);
     s.sessions[sessionKey] = res.session;
@@ -307,6 +318,10 @@ async function focusSession(sessionKey: string, targetUrl?: string) {
   const { sess } = await withState(async (s) => {
     const sess = s.sessions[sessionKey];
     for (const a of s.alerts) if (a.sessionKey === sessionKey) a.read = true;
+    // Opening it is reading it: the next reply starts a new unread episode.
+    const pk = projectKeyOf(sessionKey);
+    const ack = acknowledgeProject(s.projectSignals?.[pk], false);
+    if (ack) s.projectSignals = { ...(s.projectSignals ?? {}), [pk]: ack };
     if (sess) sess.acknowledged = true; // seen != resolved: state is left untouched
     await refreshBadge(s);
     return { sess };
@@ -317,7 +332,8 @@ async function focusSession(sessionKey: string, targetUrl?: string) {
     // A specific thread of the project: reuse a tab already on it, else the project's tab, else open one.
     const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
     const onThread = tabs.find((t) => t.url && sessionKeyFromUrl(t.url) === exact);
-    const onProject = tabs.find((t) => t.url && projectKeyOf(sessionKeyFromUrl(t.url) ?? '') === sess.sessionKey);
+    // Only the project page itself may be navigated; a tab on another thread is left alone.
+    const onProject = tabs.find((t) => t.url && sessionKeyFromUrl(t.url) === sess.sessionKey);
     const t = onThread ?? onProject;
     if (t?.id !== undefined) {
       await chrome.tabs.update(t.id, onThread ? { active: true } : { active: true, url: targetUrl });
@@ -366,6 +382,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     const key = s.tabs[String(tabId)];
     delete s.tabs[String(tabId)];
     diagByTab.delete(tabId);
+    // A closed tab no longer speaks for any project's sidebar.
+    for (const sig of Object.values(s.projectSignals ?? {})) if (sig.reporters) delete sig.reporters[`tab:${tabId}`];
     if (key && !Object.values(s.tabs).includes(key)) markDisconnected(s, key, 'tab-closed', Date.now());
   });
 });

@@ -2,7 +2,7 @@ import { classifyNotificationText } from '../core/classify';
 import type { ContentMessage, DetectorDiagnostics, Observation } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import { DomStateTracker, deriveState, evaluateRules } from '../adapters/claude-code-web/detector';
-import { lastReplySignature } from '../adapters/claude-code-web/rules';
+import { lastReplySignature, threadScope } from '../adapters/claude-code-web/rules';
 import { parseSidebar, parseThreadPane, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
 
 const MARK = '__agentdock_notif__';
@@ -11,6 +11,7 @@ const sidebar = new SidebarTracker();
 let sidebarEntries: SidebarEntry[] = [];
 let lastMatches: Record<string, boolean> = {};
 let lastThreadsSig = '';
+let scopeKind = 'document';
 let pageNotificationsSeen = 0;
 let unclassifiedNotifications = 0;
 let minWorkingMs = DEFAULT_SETTINGS.minWorkingMsForCompletion;
@@ -56,6 +57,7 @@ function diagnostics(): DetectorDiagnostics {
     notificationHookInstalled: document.documentElement.dataset.agentdockHook === '1',
     pageNotificationsSeen,
     unclassifiedNotifications,
+    scope: scopeKind,
     sidebarEntries: sidebarEntries.length,
     sidebarStates: sidebarEntries.reduce<Record<string, number>>((m, e) => ((m[e.state] = (m[e.state] ?? 0) + 1), m), {}),
     pageDetector: pageDetectorApplies(),
@@ -82,9 +84,15 @@ function evaluate() {
   checkNavigation();
   const now = Date.now();
   if (pageDetectorApplies()) {
-    lastMatches = evaluateRules(document);
-    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now, reply: lastReplySignature(document) });
-    if (obs) emit(obs);
+    // Thread view on a project page: only the thread pane counts (not the project chat beside it).
+    const isThread = new URL(location.href).searchParams.has('thread');
+    const scope: ParentNode | null = isThread ? threadScope(document) : document;
+    scopeKind = !isThread ? 'document' : scope ? 'thread-pane' : 'thread-pane-missing';
+    if (scope) {
+      lastMatches = evaluateRules(scope);
+      const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now, reply: lastReplySignature(scope) });
+      if (obs) emit(obs);
+    }
   }
   sidebarEntries = parseSidebar(document, location.origin);
   // Keep thread names fresh for alert labels: send a heartbeat when the thread pane changes.

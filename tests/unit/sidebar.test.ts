@@ -41,9 +41,16 @@ describe('signals', () => {
       <a href="/code/project/chan_D" aria-label="D"></a>
       <a href="/code/session_E" aria-label="Plan, 4 진행 중인 일 클라우드 · 병합됨"></a>`;
     expect(parseSidebar(document).map((x) => x.signal)).toEqual([
-      { kind: 'waiting', count: 3 }, { kind: 'running' }, { kind: 'unread' }, { kind: 'none' }, { kind: 'running' },
+      { kind: 'waiting', count: 3 }, { kind: 'running' }, { kind: 'unread' }, { kind: 'none' }, { kind: 'none' },
     ]);
     expect(parseSidebar(document)[2]!.name).toBe('C');
+  });
+  it('names with commas: status is the whole suffix after the last comma', () => {
+    document.body.innerHTML = `
+      <a href="/code/project/chan_A" aria-label="Alpha, running tests, 실행 중"></a>
+      <a href="/code/project/chan_B" aria-label="Beta, unread inbox tool"></a>`;
+    const e = parseSidebar(document);
+    expect(e.map((x) => [x.name, x.signal.kind])).toEqual([['Alpha, running tests', 'running'], ['Beta, unread inbox tool', 'none']]);
   });
 });
 

@@ -201,6 +201,12 @@ await step('thread page + its project in sidebar => one completion alert', async
   const lastGroup = s0.lastAlertAt[`${pk}|completed`] ?? 0;
   const wait = 15_500 - (Date.now() - lastGroup);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  // The project chat (coordinator) running beside the thread is not the thread's work.
+  await tp.evaluate(() => window.fake.pchat(true));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.notEqual((await state()).sessions[tk]?.state, 'working', 'project chat stop button must not count for the thread');
+  await tp.evaluate(() => window.fake.pchat(false));
+  assert.equal((await state()).sessions[tk]?.state !== 'completed', true);
   await tp.evaluate(() => { window.fake.working(true); window.fake.project('실행 중'); });
   await waitFor('both working', async () => { const s = await state(); return s.sessions[tk]?.state === 'working' && s.sessions[pk]?.state === 'working'; });
   await new Promise((r) => setTimeout(r, 1100));

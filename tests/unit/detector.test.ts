@@ -111,3 +111,17 @@ describe('DomStateTracker run boundaries', () => {
     expect(t.update({ state: 'idle', ruleId: 'x' }, o(12_400, '1:a'))).toMatchObject({ state: 'idle', evidence: 'working-ended-no-new-reply' });
   });
 });
+
+describe('threadScope', () => {
+  it('scopes to the thread pane, excluding the project chat beside it', async () => {
+    const { threadScope } = await import('../../src/adapters/claude-code-web/rules');
+    document.body.innerHTML = `
+      <div id="app">
+        <section id="chat"><div data-placeholder="Claude에게 질문하거나 작업을 시작하세요..."></div><button aria-label="중지"></button></section>
+        <aside id="pane"><div id="msgs"><article><h3>Claude 응답: x</h3></article></div><div><p data-placeholder="이 스레드의 방향을 지시하세요..."></p></div></aside>
+      </div>`;
+    expect(threadScope(document)?.id).toBe('pane');
+    document.body.innerHTML = '<main></main>';
+    expect(threadScope(document)).toBeNull();
+  });
+});

@@ -135,6 +135,8 @@ export interface DetectorDiagnostics {
   notificationHookInstalled: boolean;
   pageNotificationsSeen: number;
   unclassifiedNotifications?: number;
+  /** Where the page detector looked: whole page, the thread pane, or nothing (pane not found). */
+  scope?: string;
   notificationPermission: string;
   sidebarEntries: number;
   sidebarStates: Record<string, number>;

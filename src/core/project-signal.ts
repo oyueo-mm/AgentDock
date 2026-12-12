@@ -24,6 +24,8 @@ export type SidebarSignal =
 export interface ProjectSignalState {
   /** Waiting-thread count already announced (or acknowledged by a decrease). */
   waitingAnnounced: number;
+  /** Last signal per reporting tab, so one lagging tab can't declare the project caught up. */
+  reporters?: Record<string, { kind: SidebarSignal['kind']; at: number }>;
   /** The current unread episode was already announced. */
   unreadAnnounced: boolean;
   /** Page time of the newest applied signal; older ones are stale and ignored. */
@@ -40,10 +42,28 @@ export interface SignalResult {
   alert: { state: NotifyState; eventId: string; reason: string } | null;
 }
 
-export function applySidebarSignal(prev: ProjectSignalState | undefined, sig: SidebarSignal, at: number): SignalResult {
-  const p = prev ?? EMPTY_SIGNAL_STATE;
+/** Reporters older than this no longer count (tab closed, navigated, frozen). */
+export const REPORTER_TTL_MS = 2 * 60_000;
+
+export function applySidebarSignal(prev: ProjectSignalState | undefined, sig: SidebarSignal, at: number, reporter = 'default'): SignalResult {
+  if (!prev) {
+    // First sighting (fresh install, update from a version without generations, new device):
+    // take what is already there as the baseline instead of replaying it as new alerts.
+    const base: ProjectSignalState = {
+      waitingAnnounced: sig.kind === 'waiting' ? sig.count : 0,
+      unreadAnnounced: sig.kind === 'unread',
+      lastAt: at,
+      last: sig.kind,
+      reporters: { [reporter]: { kind: sig.kind, at } },
+    };
+    return { next: base, applied: true, alert: null };
+  }
+  const p = prev;
   if (at < p.lastAt) return { next: p, applied: false, alert: null };
-  const next: ProjectSignalState = { ...p, lastAt: at, last: sig.kind };
+  const reporters: NonNullable<ProjectSignalState['reporters']> = {};
+  for (const [k, v] of Object.entries(p.reporters ?? {})) if (at - v.at <= REPORTER_TTL_MS) reporters[k] = v;
+  reporters[reporter] = { kind: sig.kind, at };
+  const next: ProjectSignalState = { ...p, lastAt: at, last: sig.kind, reporters };
   let alert: SignalResult['alert'] = null;
   switch (sig.kind) {
     case 'running':
@@ -59,13 +79,28 @@ export function applySidebarSignal(prev: ProjectSignalState | undefined, sig: Si
       if (!p.unreadAnnounced) alert = { state: 'completed', eventId: `unread:${at}`, reason: '읽지 않은 새 응답' };
       next.unreadAnnounced = true;
       break;
-    case 'none':
-      // Nothing running, waiting or unread: the user has caught up with this project.
-      next.waitingAnnounced = 0;
-      next.unreadAnnounced = false;
+    case 'none': {
+      // Nothing running, waiting or unread: the user has caught up with this project, unless another
+      // live tab still shows waiting/unread (a lagging sidebar must not reset the generation).
+      const contradicted = Object.entries(reporters).some(([k, v]) => k !== reporter && (v.kind === 'waiting' || v.kind === 'unread'));
+      if (!contradicted) {
+        next.waitingAnnounced = 0;
+        next.unreadAnnounced = false;
+      }
       break;
+    }
   }
   return { next, applied: true, alert };
+}
+
+/**
+ * The user acted on a thread of this project (sent a message, opened it from an alert or the panel):
+ * the unread episode is over, and one waiting thread may have been answered. A later request then
+ * alerts again even if the sidebar never showed "no status" in between.
+ */
+export function acknowledgeProject(prev: ProjectSignalState | undefined, answered: boolean): ProjectSignalState | undefined {
+  if (!prev) return prev;
+  return { ...prev, unreadAnnounced: false, waitingAnnounced: answered ? Math.max(0, prev.waitingAnnounced - 1) : prev.waitingAnnounced };
 }
 
 /** Session state shown in the panel for a sidebar signal. */
