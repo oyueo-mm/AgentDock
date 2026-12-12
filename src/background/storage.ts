@@ -10,6 +10,7 @@ export interface PersistedState {
   /** sessionKey -> last heartbeat time. */
   heartbeats: Record<string, number>;
   lastAlertAt: Record<string, number>;
+  lastAlertKey?: Record<string, string>;
   usage?: UsageSnapshot;
 }
 
@@ -34,7 +35,7 @@ export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | 
 }
 
 export function mergeSettings(p?: Partial<Settings>): Settings {
-  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) } };
+  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) } };
 }
 
 export async function getSettings(): Promise<Settings> {

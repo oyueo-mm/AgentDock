@@ -1,6 +1,10 @@
 import { STATE_LABEL_KO } from '../core/reducer';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
+import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
+
+const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
+const MODE_TITLE: Record<AlertMode, string> = { all: '모든 알림 (클릭: 승인·응답만)', attention: '승인·응답 대기만 알림 (클릭: 끄기)', off: '알림 끔, 기록만 (클릭: 모두 켜기)' };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ORDER: SessionState[] = ['needs_approval', 'needs_input', 'error', 'limit_reached', 'completed', 'working', 'unknown', 'disconnected', 'idle'];
@@ -52,7 +56,23 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
     forget.textContent = '×';
     forget.title = '목록에서 제거';
     forget.onclick = (e) => { e.stopPropagation(); void send({ type: 'panel:forget', sessionKey: s.sessionKey }).then(load); };
-    li.append(dot, body, forget);
+    const mode = modeFor(settings, s.sessionKey);
+    const modeBtn = document.createElement('button');
+    modeBtn.className = `mode ghost mode-${mode}`;
+    modeBtn.textContent = MODE_ICON[mode];
+    modeBtn.title = MODE_TITLE[mode];
+    modeBtn.onclick = (e) => {
+      e.stopPropagation();
+      // Set on the project key so all threads of a project follow it.
+      const key = projectKeyOf(s.sessionKey);
+      const next = nextMode(mode);
+      const modes = { ...settings.alertModes };
+      delete modes[s.sessionKey];
+      if (next === 'all') delete modes[key]; else modes[key] = next;
+      settings = { ...settings, alertModes: modes };
+      void chrome.storage.local.set({ settings });
+    };
+    li.append(dot, body, modeBtn, forget);
     li.onclick = () => void send({ type: 'panel:focus', sessionKey: s.sessionKey });
     ul.append(li);
   }
@@ -104,6 +124,7 @@ async function load() {
   lastDiag = r.diag;
   renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
+  renderPause();
   const usage = r.state.usage;
   $('usage').hidden = !usage;
   if (usage) $('usage').textContent = `${usage.label} (${ago(usage.at)} 확인)`;
@@ -114,6 +135,23 @@ async function load() {
   );
 }
 
+function renderPause() {
+  const paused = settings.pausedUntil > Date.now();
+  $('pausedBar').hidden = !paused;
+  if (paused) $('pausedText').textContent = `알림 일시 중지됨 · ${new Date(settings.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}까지 (감지·기록은 계속)`;
+}
+
+function pauseUntil(v: string): number {
+  const now = new Date();
+  if (v === 'tomorrow') {
+    const t = new Date(now);
+    t.setDate(t.getDate() + 1);
+    t.setHours(8, 0, 0, 0);
+    return t.getTime();
+  }
+  return now.getTime() + Number(v) * 60_000;
+}
+
 let renderedSettings = false;
 async function init() {
   await load();
@@ -121,6 +159,13 @@ async function init() {
   document.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => void saveSettings()));
   document.querySelectorAll<HTMLButtonElement>('[data-sound]').forEach((b) => (b.onclick = () => void send({ type: 'panel:test-sound', kind: b.dataset.sound })));
   $('testNotif').onclick = () => void send({ type: 'panel:test-notification' });
+  $('pause').onclick = () => { $('pauseMenu').hidden = !$('pauseMenu').hidden; };
+  document.querySelectorAll<HTMLButtonElement>('[data-pause]').forEach((b) => (b.onclick = () => {
+    settings = { ...settings, pausedUntil: pauseUntil(b.dataset.pause ?? '30') };
+    $('pauseMenu').hidden = true;
+    void chrome.storage.local.set({ settings });
+  }));
+  $('resume').onclick = () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
   chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') void load(); });
