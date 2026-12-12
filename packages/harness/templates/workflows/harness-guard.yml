@@ -1,0 +1,56 @@
+# Installed by AgentDock harness installer (template v1). Do not edit by hand; re-run the installer.
+# Required-check candidate. Runs on every PR with no secrets and read-only token.
+# For harness claim branches (harness/<task>/a<n>) it enforces the automation boundary:
+# the AI session may not change harness policy, the queue, or workflows, and every changed
+# file must be inside the task's allowedPaths and outside protectedPaths. The scope check
+# runs code and config from the BASE commit only; PR code is never executed here.
+name: Harness Guard
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Boundary check for harness branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "$HEAD_REF" in harness/*) ;; *) echo "not a harness branch: nothing to guard"; exit 0;; esac
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::harness/* branches from forks are not allowed"; exit 1
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
+          bad=$(printf '%s\n' "$files" | grep -E '^(\.harness/|\.github/)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::harness tasks may not modify policy or workflows:"; printf '%s\n' "$bad"; exit 1
+          fi
+          echo "ok: $(printf '%s\n' "$files" | wc -l) files, none in .harness/ or .github/"
+      - name: Check out base (trusted code and config only)
+        if: startsWith(github.head_ref, 'harness/')
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: startsWith(github.head_ref, 'harness/')
+        with:
+          node-version: 22
+      - name: Change-scope check (task allowedPaths / protectedPaths)
+        if: startsWith(github.head_ref, 'harness/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # new and previous names (renames), so moving a protected file out is also caught
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+          node .harness/bin/harness-cli.mjs scope --config .harness/config.json --queue .harness/queue.json \
+            --branch "$HEAD_REF" --files "$RUNNER_TEMP/files.txt"

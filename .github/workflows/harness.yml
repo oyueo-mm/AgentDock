@@ -22,6 +22,7 @@ jobs:
           cache-dependency-path: packages/harness/package-lock.json
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run build:cli
       - name: Virtual scenario tests (no network, no real services)
         run: npm test
       - name: No leftover fault-injection tests (harness fix-loop experiment)

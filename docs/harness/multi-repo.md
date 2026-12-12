@@ -1,0 +1,49 @@
+# 다른 저장소로 확장: 설치 도구·템플릿·프로젝트별 권한/예산
+
+대상 후보: YachtLab, MJU Find(명지대 분실물 센터), SnapPrompt. **실제 자동 실행은 저장소마다 사용자 승인을 따로 받는다.** 현재 실험은 AgentDock만.
+
+## 1. 구성 원칙
+- **저장소마다 독립**: 상태(브랜치·PR·검사)와 정책(`.harness/`)은 각 저장소에 있다. 중앙 서버나 공유 상태 없음.
+- **예약 작업도 저장소마다 하나**: 지침·토큰·연결 저장소가 그 저장소 하나로 묶인다. 토큰 하나가 새도 다른 저장소에는 영향이 없고, 끄기도 저장소 단위.
+- **설치는 꺼진 상태로**: `enabled: false`, `dry_run`, `supervised`, 자동 병합 없음, 하루 1회, 동시 1개.
+- **하네스 코드 고정**: `.harness/bin/harness-cli.mjs`(의존성 없는 단일 파일)를 복사한다. `.harness/`는 보호 경로라 AI 작업이 바꿀 수 없고, 갱신은 설치 도구 재실행 PR로만.
+
+## 2. 설치 도구
+```
+cd packages/harness && npm ci && npm run build:cli
+node dist/harness-install.mjs --target ../YachtLab --repo <owner>/YachtLab \
+  --check <CI job 이름> [--check ...] [--protect supabase/] [--per-day 1] [--active 1] [--base main]
+```
+- 쓰는 파일: `.github/workflows/harness-dispatch.yml`(대상 저장소 이름으로 고정), `harness-guard.yml`, `.harness/{bin/harness-cli.mjs, config.json, queue.json(빈 큐), templates/docs-task.json, routine-prompt.md, README.md}`.
+- 네트워크·비밀값·저장소 설정을 건드리지 않는다. 기존 파일은 덮어쓰지 않는다(`--force` 필요). 결과는 사람이 검토하고 브랜치·PR로 올린다.
+- 템플릿은 AgentDock 자체 워크플로와 안전 속성(포크 PR 경로 없음, base 코드만 실행, sha 고정 병합, 검증·병합 실패 표시)이 같은지 테스트로 확인한다.
+
+## 3. 프로젝트별 권한·예산
+| 항목 | 위치 | 기본값 | 상한(설치 도구) |
+| --- | --- | --- | --- |
+| 하루 AI 실행(start·fix·review) | `config.maxDispatchPerDay` | 1 | 4 |
+| 동시 작업 | `config.maxActiveTasks` | 1 | 2 |
+| 자동 병합 위험도·종류 | `autoMergeRisks`·`autoMergeKinds` | 없음 | 저장소별 승인 PR로만 |
+| 보호 경로 | `protectedPaths` | `.github/ .harness/ CLAUDE.md AGENTS.md` 패키지·잠금 파일 `scripts/ docs/policies/` | `--protect`로 추가(인증·DB 마이그레이션·결제 등) |
+| 필수 검사 | 작업 `requiredChecks` | `guard` + `--check` | `guard` 없으면 자동 병합 불가 |
+| 켜기 | 저장소 변수 `HARNESS_LIVE` | 없음 | 사용자만 |
+
+**계정 전체 예산**: 모든 저장소의 예약 작업 실행은 같은 구독 사용량과 계정 한도(예약·API 실행 시간당 100회)를 나눠 쓴다. 저장소별 `maxDispatchPerDay` 합계를 사용자가 정한 계정 일일 예산 이하로 유지하고, 그 표를 이 문서 아래에 기록한다. 추가 사용 크레딧·별도 유료 API는 계속 사용하지 않는다.
+
+| 저장소 | 상태 | 하루 | 동시 | 자동 병합 |
+| --- | --- | --- | --- | --- |
+| AgentDock | 연속 실험(승인됨) | 4 | 1 | docs·tests·improvement, low |
+| YachtLab | 미설치 | – | – | – |
+| MJU Find | 미설치 | – | – | – |
+| SnapPrompt | 미설치 | – | – | – |
+
+## 4. 저장소 하나 켜는 순서 (각 단계 사용자 승인)
+1. 설치 도구 실행 → PR(꺼진 상태) → 그 저장소 CI 통과 후 병합. Dry Run 요약 확인.
+2. 그 저장소용 예약 작업 생성(API 트리거만, 그 저장소만 연결), Secrets 등록.
+3. 저위험 문서·테스트 작업 1개로 첫 실행(하루 1회, supervised). 결과 기록.
+4. 연속 실행·자동 병합은 AgentDock 실험 결과를 본 뒤 저장소별로 승인받아 설정 PR.
+
+## 5. 남은 설계 과제
+- 저장소마다 CI job 이름이 달라 `--check`를 정확히 넣어야 한다(없는 이름이면 영원히 `pending` → 병합 안 됨, 안전 쪽 실패).
+- 설치본 갱신: 버전 표시 주석(template v1)을 보고 재설치 PR. 자동 갱신 없음.
+- 여러 저장소 상태를 한눈에 보는 화면은 AgentDock 확장의 하네스 패널 후보(읽기 전용, 공개 저장소면 토큰 불필요).
