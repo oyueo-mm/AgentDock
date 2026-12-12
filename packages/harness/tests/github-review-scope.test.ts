@@ -71,6 +71,7 @@ const pr = (n: number, headRef: string, over: Partial<PullFact> = {}): PullFact 
   sameRepo: true,
   createdAt: hoursAgo(1),
   commits: [],
+  files: ['docs/harness/x.md'],
   ...over,
 });
 const facts = (pulls: PullFact[], reviews: ReviewFact[] = [], over: Partial<GitHubFacts> = {}): GitHubFacts => ({
@@ -93,6 +94,7 @@ describe('auto-merge eligibility', () => {
     expect(autoMergeEligible(qt('a', { allowedPaths: undefined }), cfg())).toBe(false);
     expect(autoMergeEligible(qt('a', { allowedPaths: [] }), cfg())).toBe(false);
     expect(autoMergeEligible(qt('a'), cfg({ autoMergeKinds: undefined }))).toBe(false);
+    expect(autoMergeEligible(qt('a', { requiredChecks: ['check'] }), cfg())).toBe(false); // Guard must be required
   });
 
   it('an ineligible verified PR waits for the user, never review/merge', () => {
@@ -190,6 +192,45 @@ describe('independent review on the exact head commit', () => {
     const merged = pr(5, 'harness/a/a1', { state: 'closed', merged: true, commits: [commit(S1, PASS)] });
     const r = schedule(queue(qt('a'), qt('b', { deps: ['a'] })), cfg(), facts([merged]));
     expect(r.decision).toMatchObject({ action: 'start', taskId: 'b', branch: 'harness/b/a1' });
+  });
+});
+
+describe('review findings: trusted re-checks in the plan job', () => {
+  it('a PR whose files break scope is failed even when every check (incl. a faked guard) and review passed', () => {
+    const p = pr(5, 'harness/a/a1', {
+      files: ['docs/harness/x.md', '.github/workflows/harness-guard.yml'],
+      commits: [commit(S1, PASS, { reviewDispatchedAt: hoursAgo(0.2) })],
+    });
+    const r = schedule(queue(qt('a')), cfg(), facts([p], [{ taskId: 'a', sha: S1, verdict: 'pass' }]));
+    expect(r.statuses[0]!.state).toBe('failed');
+    expect(r.decision.action).toBe('none');
+    expect(r.notices.join()).toMatch(/outside its scope/);
+  });
+
+  it('a rename out of a protected path is caught via the previous name', () => {
+    const p = pr(5, 'harness/a/a1', { files: ['docs/harness/c.json', '.harness/config.json'], commits: [commit(S1, PASS)] });
+    expect(schedule(queue(qt('a')), cfg(), facts([p])).statuses[0]!.state).toBe('failed');
+  });
+
+  it('without a collected file list an eligible PR is never reviewed or merged', () => {
+    const p = pr(5, 'harness/a/a1', { files: undefined, commits: [commit(S1, PASS)] });
+    const r = schedule(queue(qt('a')), cfg(), facts([p]));
+    expect(r.statuses[0]!.state).toBe('unknown');
+    expect(r.decision.action).toBe('none');
+  });
+
+  it('a failed auto-merge does not loop: unknown + notice, and other work is not started', () => {
+    const p = pr(5, 'harness/a/a1', { commits: [commit(S1, PASS, { reviewDispatchedAt: hoursAgo(1), mergeFailedAt: hoursAgo(0.5) })] });
+    const r = schedule(queue(qt('a'), qt('b')), cfg(), facts([p], [{ taskId: 'a', sha: S1, verdict: 'pass' }]));
+    expect(r.statuses[0]!.state).toBe('unknown');
+    expect(r.decision).toMatchObject({ action: 'none', reason: expect.stringMatching(/max active/) });
+  });
+
+  it('an open PR in failed/unknown state still occupies the only slot', () => {
+    const stale = pr(5, 'harness/a/a1', { commits: [commit(S1, PASS, { reviewDispatchedAt: hoursAgo(7) })] });
+    const r = schedule(queue(qt('a'), qt('b')), cfg(), facts([stale]));
+    expect(r.statuses.map((s) => s.state)).toEqual(['unknown', 'ready']);
+    expect(r.decision.action).toBe('none');
   });
 });
 

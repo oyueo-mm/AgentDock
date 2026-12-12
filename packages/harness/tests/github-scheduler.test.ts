@@ -60,6 +60,7 @@ const pr = (n: number, headRef: string, over: Partial<PullFact> = {}): PullFact 
   sameRepo: true,
   createdAt: hoursAgo(30),
   commits: [],
+  files: [],
   ...over,
 });
 const PASS = { check: 'success', guard: 'success' };
@@ -177,10 +178,10 @@ describe('cloud scheduler: policy, limits and stop', () => {
     expect(r.decision.action).toBe('none');
   });
 
-  it('supervised holds high risk until approved; critical always needs approval', () => {
+  it('high and critical risk always wait for approval, even when autonomous', () => {
     const q = queue(qt('h', { risk: 'high' }), qt('c', { risk: 'critical' }));
     expect(schedule(q, cfg(), facts()).statuses.map((s) => s.state)).toEqual(['awaiting_approval', 'awaiting_approval']);
-    expect(schedule(q, cfg({ automation: 'autonomous' }), facts()).statuses.map((s) => s.state)).toEqual(['ready', 'awaiting_approval']);
+    expect(schedule(q, cfg({ automation: 'autonomous' }), facts()).statuses.map((s) => s.state)).toEqual(['awaiting_approval', 'awaiting_approval']);
     const approved = queue(qt('h', { risk: 'high', approved: true }));
     expect(schedule(approved, cfg(), facts()).decision.action).toBe('start');
   });
@@ -220,8 +221,14 @@ describe('collector (fake fetch)', () => {
         ],
       },
       '/repos/o/r/commits/h3/statuses?per_page=100': [
-        { context: 'harness/dispatch', created_at: hoursAgo(0.5) },
-        { context: 'harness/review-dispatch', created_at: hoursAgo(0.25) },
+        { context: 'harness/review-dispatch', state: 'success', created_at: hoursAgo(0.25) },
+        { context: 'harness/dispatch', state: 'error', created_at: hoursAgo(0.4) }, // newest: fire failed
+        { context: 'harness/dispatch', state: 'success', created_at: hoursAgo(0.5) },
+        { context: 'harness/merge', state: 'failure', created_at: hoursAgo(0.1) },
+      ],
+      '/repos/o/r/pulls/3/files?per_page=100&page=1': [
+        { filename: 'docs/a.md' },
+        { filename: 'docs/b.md', previous_filename: '.harness/config.json' },
       ],
       '/repos/o/r/git/matching-refs/heads/harness-review/': [{ ref: `refs/heads/harness-review/a/${SHA40}-pass`, object: { sha: SHA40 } }],
     };
@@ -239,8 +246,11 @@ describe('collector (fake fetch)', () => {
     expect(f.branches).toEqual([{ name: 'harness/a/a1', sha: 'b1', date: hoursAgo(1) }]);
     expect(f.pulls.map((p) => [p.number, p.sameRepo, p.commits.length])).toEqual([[3, true, 1], [4, false, 0]]);
     expect(f.pulls[0]!.commits[0]!.checks[0]).toEqual({ name: 'check', conclusion: 'success' });
-    expect(f.pulls[0]!.commits[0]!.dispatchedAt).toBe(hoursAgo(0.5));
+    expect(f.pulls[0]!.commits[0]!.dispatchedAt).toBeNull(); // latest marker errored → ignored
     expect(f.pulls[0]!.commits[0]!.reviewDispatchedAt).toBe(hoursAgo(0.25));
+    expect(f.pulls[0]!.commits[0]!.mergeFailedAt).toBe(hoursAgo(0.1));
+    expect(f.pulls[0]!.files).toEqual(['docs/a.md', 'docs/b.md', '.harness/config.json']);
+    expect(f.pulls[1]!.files).toBeUndefined(); // fork: nothing collected
     expect(f.reviews).toEqual([{ taskId: 'a', sha: SHA40, verdict: 'pass' }]);
   });
 });

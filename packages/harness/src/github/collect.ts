@@ -52,7 +52,16 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
         const cs = (await get<{ sha: string }[]>(`${r}/pulls/${p.number}/commits?per_page=100`))!;
         for (const c of cs) commits.push(await commitFact(get, r, c.sha));
       }
-      pulls.push({ number: p.number, state: p.state, merged: p.merged_at !== null, headRef: p.head.ref, sameRepo, createdAt: p.created_at, commits });
+      let files: string[] | undefined;
+      if (sameRepo && p.state === 'open') {
+        files = [];
+        for (let fp = 1; fp <= 30; fp++) {
+          const fb = (await get<{ filename: string; previous_filename?: string }[]>(`${r}/pulls/${p.number}/files?per_page=100&page=${fp}`))!;
+          for (const x of fb) files.push(x.filename, ...(x.previous_filename ? [x.previous_filename] : []));
+          if (fb.length < 100) break;
+        }
+      }
+      pulls.push({ number: p.number, state: p.state, merged: p.merged_at !== null, headRef: p.head.ref, sameRepo, createdAt: p.created_at, commits, ...(files ? { files } : {}) });
     }
     if (batch.length < 100) break;
   }
@@ -94,8 +103,19 @@ async function commitFact(
     .slice()
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
     .map((c) => ({ name: c.name, conclusion: c.conclusion }));
-  const statuses = (await get<{ context: string; created_at: string }[]>(`${r}/commits/${sha}/statuses?per_page=100`))!;
-  const dispatched = statuses.find((s) => s.context === 'harness/dispatch');
-  const reviewDispatched = statuses.find((s) => s.context === 'harness/review-dispatch');
-  return { sha, checks, dispatchedAt: dispatched?.created_at ?? null, reviewDispatchedAt: reviewDispatched?.created_at ?? null };
+  // newest first (GitHub order); the latest status per context wins. An `error` marker means the fire failed.
+  const statuses = (await get<{ context: string; state: string; created_at: string }[]>(`${r}/commits/${sha}/statuses?per_page=100`))!;
+  const latest = (ctx: string) => statuses.find((s) => s.context === ctx);
+  const marker = (ctx: string) => {
+    const s = latest(ctx);
+    return s && s.state !== 'error' ? s.created_at : null;
+  };
+  const merge = latest('harness/merge');
+  return {
+    sha,
+    checks,
+    dispatchedAt: marker('harness/dispatch'),
+    reviewDispatchedAt: marker('harness/review-dispatch'),
+    mergeFailedAt: merge && merge.state === 'failure' ? merge.created_at : null,
+  };
 }

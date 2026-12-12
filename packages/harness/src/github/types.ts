@@ -65,8 +65,10 @@ export interface CommitFact {
   checks: CheckFact[];
   /** ISO time a `harness/dispatch` commit status was set on this commit (fix round dispatched). */
   dispatchedAt: string | null;
-  /** ISO time a `harness/review-dispatch` status was set (independent review dispatched). */
+  /** ISO time a `harness/review-dispatch` status was set (independent review dispatched). Errored markers are ignored. */
   reviewDispatchedAt?: string | null;
+  /** ISO time the merge job reported a failed auto-merge of this commit (`harness/merge` failure). */
+  mergeFailedAt?: string | null;
 }
 
 /** Review verdict published by the reviewer session as ref `harness-review/<task>/<sha>-<verdict>` pointing at <sha>. */
@@ -86,6 +88,8 @@ export interface PullFact {
   createdAt: string;
   /** Oldest → newest. Last entry is the head commit. */
   commits: CommitFact[];
+  /** Changed files (new and previous names) of an open same-repo harness PR. Collected by the trusted plan job. */
+  files?: string[];
 }
 
 export interface BranchFact {
@@ -133,6 +137,8 @@ export interface TaskStatus {
   failingChecks: string[];
   /** Checks passed and auto-merge policy wants an independent review that has not been dispatched. */
   needsReview: boolean;
+  /** An open harness PR exists for this task (counts as active whatever the state). */
+  prOpen: boolean;
 }
 
 export type Decision =

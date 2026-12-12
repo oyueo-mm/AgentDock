@@ -1,4 +1,5 @@
 import { topoSort } from '../dag.js';
+import { checkScope } from './scope.js';
 import type {
   CommitFact,
   Decision,
@@ -80,14 +81,15 @@ export function autoMergeEligible(t: QueueTask, cfg: HarnessConfig): boolean {
     cfg.autoMergeRisks.includes(t.risk) &&
     t.kind !== undefined &&
     (cfg.autoMergeKinds ?? []).includes(t.kind) &&
-    (t.allowedPaths?.length ?? 0) > 0
+    (t.allowedPaths?.length ?? 0) > 0 &&
+    t.requiredChecks.includes('guard')
   );
 }
 
 function needsApproval(t: QueueTask, cfg: HarnessConfig): boolean {
   if (t.approved) return false;
-  if (t.risk === 'critical') return true;
-  return cfg.automation === 'supervised' && t.risk === 'high';
+  // autonomous only widens what may be MERGED automatically; starting high/critical work always needs approval
+  return t.risk === 'critical' || t.risk === 'high';
 }
 
 export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): TaskStatus[] {
@@ -128,6 +130,7 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
       fixRounds: 0,
       failingChecks: [],
       needsReview: false,
+      prOpen: false,
     };
     let live: TaskStatus['state'] | null = null;
     for (const a of list) {
@@ -148,7 +151,20 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
         const head = pr.commits.at(-1);
         const v = verdict(head, t.requiredChecks);
         const fixRounds = pr.commits.filter((c) => c.dispatchedAt !== null).length;
-        Object.assign(st, { pr: pr.number, branch: a.branch, headSha: head?.sha ?? null, fixRounds });
+        Object.assign(st, { pr: pr.number, branch: a.branch, headSha: head?.sha ?? null, fixRounds, prOpen: true });
+        // Trusted scope check (base-branch code over collected file list). A workflow-file change in the PR
+        // could fake the Guard check, so the plan job re-checks the boundary itself.
+        const scope = pr.files ? checkScope(pr.files, t, cfg) : null;
+        if (scope && !scope.ok) {
+          live = 'failed';
+          st.reason = `PR #${pr.number} changes files outside its scope: ${scope.violations.map((x) => x.path).join(', ')}`;
+          continue;
+        }
+        if (head?.mergeFailedAt) {
+          live = 'unknown';
+          st.reason = `auto-merge of ${head.sha.slice(0, 7)} failed; user action needed`;
+          continue;
+        }
         // Only verdicts for a review the workflow actually dispatched on this exact head count.
         const review = head?.reviewDispatchedAt
           ? (facts.reviews ?? []).find((r) => r.taskId === t.id && r.sha === head.sha)
@@ -170,6 +186,9 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
         } else if (v.kind === 'pending') {
           live = 'verifying';
           st.reason = `PR #${pr.number} checks pending`;
+        } else if (autoMergeEligible(t, cfg) && !scope) {
+          live = 'unknown';
+          st.reason = `PR #${pr.number} changed files were not collected; cannot auto-merge`;
         } else if (!autoMergeEligible(t, cfg) || cfg.requireReview === false || review?.verdict === 'pass') {
           live = 'awaiting_merge';
           st.reason = review ? `PR #${pr.number} checks + independent review passed` : `PR #${pr.number} verified, waiting for merge`;
@@ -295,7 +314,7 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): 
   }
 
   const ACTIVE = new Set(['running', 'verifying', 'reviewing', 'needs_fix', 'awaiting_merge']);
-  const active = statuses.filter((s) => ACTIVE.has(s.state));
+  const active = statuses.filter((s) => ACTIVE.has(s.state) || s.prOpen);
   if (active.length >= cfg.maxActiveTasks) {
     return result({ action: 'none', reason: `max active tasks ${cfg.maxActiveTasks} (${active.map((s) => s.id).join(',')})` });
   }

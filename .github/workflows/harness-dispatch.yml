@@ -73,6 +73,7 @@ jobs:
       contents: write        # merge
       pull-requests: write   # merge
       actions: write         # re-run this workflow (GITHUB_TOKEN merges don't emit push events)
+      statuses: write        # record a failed merge so the scheduler stops retrying it
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -88,6 +89,14 @@ jobs:
           gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f sha="$sha" -f merge_method=squash > /dev/null
           echo "merged #$pr @ $sha" >> "$GITHUB_STEP_SUMMARY"
           gh workflow run harness-dispatch.yml --ref main -R "$GITHUB_REPOSITORY"
+      - name: Record failed merge (no retry loop)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(jq -r .decision.headSha decision.json)
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=failure -f context=harness/merge \
+            -f description="auto-merge failed; user action needed" > /dev/null
 
   dispatch:
     needs: plan
@@ -130,7 +139,12 @@ jobs:
               -f description="fix round $round dispatched" > /dev/null
           elif [ "$action" = review ]; then
             # Only verdict refs on a commit carrying this marker are trusted by the scheduler.
+            # Drop any verdict that already exists for this commit (planted before the review was dispatched).
             sha=$(jq -r .decision.headSha decision.json)
+            task=$(jq -r .decision.taskId decision.json)
+            for ref in $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/harness-review/$task/$sha-" --jq '.[].ref'); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/${ref#refs/}" > /dev/null
+            done
             gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=success -f context=harness/review-dispatch \
               -f description="independent review dispatched" > /dev/null
           else
@@ -138,6 +152,7 @@ jobs:
           fi
           echo "action=$action" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "sha=$(jq -r '.decision.headSha // empty' decision.json)" >> "$GITHUB_OUTPUT"
       - name: Fire Claude Code scheduled task
         env:
           FIRE_URL: ${{ secrets.HARNESS_ROUTINE_FIRE_URL }}
@@ -145,6 +160,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ACTION: ${{ steps.claim.outputs.action }}
           BRANCH: ${{ steps.claim.outputs.branch }}
+          SHA: ${{ steps.claim.outputs.sha }}
         run: |
           set -euo pipefail
           jq -n --rawfile t <(jq -r .payload decision.json) '{text: $t}' > body.json
@@ -158,6 +174,11 @@ jobs:
             echo "::error::fire failed (HTTP $code)"
             # roll back a fresh claim so the attempt is not wasted
             if [ "$ACTION" = start ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" || true; fi
+            # void the fix/review marker so the round is neither counted as in progress nor lost
+            if [ "$ACTION" = fix ]; then ctx=harness/dispatch; elif [ "$ACTION" = review ]; then ctx=harness/review-dispatch; else ctx=; fi
+            if [ -n "$ctx" ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=error -f context="$ctx" -f description="fire failed" > /dev/null || true
+            fi
             exit 1
           fi
           echo "session: $(jq -r '.claude_code_session_url // "?"' resp.json)" >> "$GITHUB_STEP_SUMMARY"
