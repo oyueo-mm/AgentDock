@@ -73,3 +73,41 @@ describe('DomStateTracker', () => {
     expect(t.update(I, { minWorkingMs: 0, now: 20 })).toBeNull();
   });
 });
+
+describe('DomStateTracker reply gate (background wakes)', () => {
+  const W = { state: 'working' as const, ruleId: 'stop-button' };
+  const I = { state: 'idle' as const, ruleId: 'no-rule-matched' };
+  const o = (now: number, reply: string | null) => ({ minWorkingMs: 0, confirmMs: 0, now, reply });
+  it('run without a new reply ends idle, run with a new reply completes', () => {
+    const t = new DomStateTracker();
+    t.update(I, o(0, '3:a'));
+    expect(t.update(W, o(10, '3:a'))?.state).toBe('working');
+    expect(t.update(I, o(5000, '3:a'))).toMatchObject({ state: 'idle', evidence: 'working-ended-no-new-reply' });
+    expect(t.update(W, o(6000, '3:a'))?.state).toBe('working');
+    expect(t.update(I, o(9000, '4:b'))).toMatchObject({ state: 'completed', evidence: 'working-ended-new-reply' });
+  });
+  it('run already in progress at page load is not gated (never miss a completion)', () => {
+    const t = new DomStateTracker();
+    t.update(W, o(0, '4:b'));
+    expect(t.update(I, o(9000, '4:b'))?.state).toBe('completed');
+  });
+  it('pages without reply headings keep the run-ended behaviour', () => {
+    const t = new DomStateTracker();
+    t.update(I, o(0, null));
+    t.update(W, o(10, null));
+    expect(t.update(I, o(9000, null))?.state).toBe('completed');
+  });
+});
+
+describe('DomStateTracker run boundaries', () => {
+  it('a too-short run followed by a long idle gap does not merge into the next run', () => {
+    const t = new DomStateTracker();
+    const o = (now: number, reply: string | null) => ({ minWorkingMs: 1000, confirmMs: 300, now, reply });
+    t.update({ state: 'idle', ruleId: 'x' }, o(0, null));
+    t.update({ state: 'working', ruleId: 's' }, o(100, null));
+    expect(t.update({ state: 'idle', ruleId: 'x' }, o(500, null))?.evidence).toBe('working-ended-too-short');
+    t.update({ state: 'working', ruleId: 's' }, o(10_000, '1:a')); // new run, baseline 1:a
+    t.update({ state: 'idle', ruleId: 'x' }, o(12_000, '1:a'));
+    expect(t.update({ state: 'idle', ruleId: 'x' }, o(12_400, '1:a'))).toMatchObject({ state: 'idle', evidence: 'working-ended-no-new-reply' });
+  });
+});

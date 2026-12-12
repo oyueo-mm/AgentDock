@@ -12,7 +12,14 @@
   window.fake = {
     working(on) { document.getElementById('stop')?.remove(); if (on) { const b = document.createElement('button'); b.id='stop'; b.setAttribute('aria-label','Stop'); b.textContent='■'; document.getElementById('composer').append(b); } },
     approval(on) { document.getElementById('appr')?.remove(); if (on) { const d = document.createElement('div'); d.id='appr'; d.innerHTML='<button>Allow</button><button>Deny</button>'; document.getElementById('m').append(d); } },
-    project(suffix) { document.getElementById('pA').setAttribute('aria-label', 'Fake Project A' + (suffix ? ', ' + suffix : '')); },
+    // Sidebar label and thread pane survive reloads (like the real app's server state).
+    project(suffix) { localStorage.setItem('fakeProject', suffix || ''); document.getElementById('pA').setAttribute('aria-label', 'Fake Project A' + (suffix ? ', ' + suffix : '')); },
     notify(title, body) { new Notification(title, { body }); },
+    // A Claude reply as rendered on claude.ai/code: <article> with heading "Claude 응답: …" (synthetic text).
+    // Project thread pane (grouped list) with one unread thread (synthetic names).
+    threads(on) { document.getElementById('pane')?.remove(); localStorage.removeItem('fakeThreads'); if (on) { const d = document.createElement('aside'); d.id = 'pane'; localStorage.setItem('fakeThreads', '1'); d.innerHTML = '<div role="group"><h3>검토 준비 완료 · 1</h3><a href="/code/project/chan_fakeA?thread=t7">Synthetic thread 읽지 않음</a></div><div role="group"><h3>유휴 · 1</h3><a href="/code/project/chan_fakeA?thread=t8">Old thread</a></div>'; document.body.append(d); } },
+    reply(text) { const a = document.createElement('article'); a.innerHTML = '<h3></h3><p></p>'; a.querySelector('h3').textContent = 'Claude 응답: ' + text; document.getElementById('m').append(a); },
   };
+  if (localStorage.getItem('fakeProject')) window.fake.project(localStorage.getItem('fakeProject'));
+  if (localStorage.getItem('fakeThreads')) window.fake.threads(true);
 </script></body></html>

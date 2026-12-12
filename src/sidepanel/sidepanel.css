@@ -67,3 +67,4 @@ textarea, select, .grid input[type=url] { font: inherit; width: 100%; background
 .queue .imp { display: flex; gap: 4px; align-items: baseline; font-size: 12px; margin: 2px 0; }
 .queue .imp span { flex: 1; white-space: pre-wrap; }
 label.file input[type=file] { font-size: 11px; max-width: 100%; }
+.history .why { font-size: 11px; color: var(--muted); }

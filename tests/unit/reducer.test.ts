@@ -61,3 +61,20 @@ describe('applyObservation', () => {
     expect(cleanTitle('Refactor | Claude Code')).toBe('Refactor');
   });
 });
+
+describe('applyObservation with an upstream alert decision', () => {
+  it('alerts exactly as decided, ignoring same-key dedupe, and idle can replace completed', async () => {
+    const { applyObservation } = await import('../../src/core/reducer');
+    const { DEFAULT_SETTINGS } = await import('../../src/core/types');
+    const meta = { sessionKey: 'k', url: 'u', title: 't' };
+    const base = { source: 'dom-rule' as const, confidence: 'medium' as const, evidence: 'e' };
+    let r = applyObservation(undefined, meta, { ...base, state: 'completed', at: 1, alert: 'completed' }, DEFAULT_SETTINGS, null);
+    expect(r.alert).toBe('completed');
+    r = applyObservation(r.session, meta, { ...base, state: 'idle', at: 2, alert: null }, DEFAULT_SETTINGS, r.lastNotified);
+    expect(r.session.state).toBe('idle');
+    r = applyObservation(r.session, meta, { ...base, state: 'needs_input', at: 3, alert: null }, DEFAULT_SETTINGS, null);
+    expect(r.alert).toBeNull();
+    r = applyObservation(r.session, meta, { ...base, state: 'completed', at: 4, alert: 'completed' }, { ...DEFAULT_SETTINGS, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, completed: false } }, null);
+    expect(r.alert).toBeNull();
+  });
+});

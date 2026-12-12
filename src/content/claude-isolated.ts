@@ -2,14 +2,17 @@ import { classifyNotificationText } from '../core/classify';
 import type { ContentMessage, DetectorDiagnostics, Observation } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import { DomStateTracker, deriveState, evaluateRules } from '../adapters/claude-code-web/detector';
-import { parseSidebar, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
+import { lastReplySignature } from '../adapters/claude-code-web/rules';
+import { parseSidebar, parseThreadPane, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
 
 const MARK = '__agentdock_notif__';
 let tracker = new DomStateTracker();
 const sidebar = new SidebarTracker();
 let sidebarEntries: SidebarEntry[] = [];
 let lastMatches: Record<string, boolean> = {};
+let lastThreadsSig = '';
 let pageNotificationsSeen = 0;
+let unclassifiedNotifications = 0;
 let minWorkingMs = DEFAULT_SETTINGS.minWorkingMsForCompletion;
 let confirmMs = DEFAULT_SETTINGS.completionConfirmMs;
 let alive = true;
@@ -52,6 +55,7 @@ function diagnostics(): DetectorDiagnostics {
     derived: tracker.state,
     notificationHookInstalled: document.documentElement.dataset.agentdockHook === '1',
     pageNotificationsSeen,
+    unclassifiedNotifications,
     sidebarEntries: sidebarEntries.length,
     sidebarStates: sidebarEntries.reduce<Record<string, number>>((m, e) => ((m[e.state] = (m[e.state] ?? 0) + 1), m), {}),
     pageDetector: pageDetectorApplies(),
@@ -79,16 +83,19 @@ function evaluate() {
   const now = Date.now();
   if (pageDetectorApplies()) {
     lastMatches = evaluateRules(document);
-    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now });
+    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now, reply: lastReplySignature(document) });
     if (obs) emit(obs);
   }
   sidebarEntries = parseSidebar(document, location.origin);
-  for (const c of sidebar.diff(sidebarEntries, now, confirmMs)) {
-    send({ type: 'observation', url: c.url, title: c.name, remote: true, obs: { state: c.state, source: 'dom-rule', confidence: 'medium', evidence: c.evidence, at: now } });
+  // Keep thread names fresh for alert labels: send a heartbeat when the thread pane changes.
+  const threadsSig = parseThreadPane(document, location.origin).map((t) => `${t.url}|${t.group}|${t.unread}`).join(',');
+  if (threadsSig !== lastThreadsSig) { lastThreadsSig = threadsSig; heartbeat(); }
+  for (const c of sidebar.diff(sidebarEntries)) {
+    send({ type: 'observation', url: c.url, title: c.name, remote: true, signal: c.signal, obs: { state: c.state, source: 'dom-rule', confidence: 'medium', evidence: c.evidence, at: now } });
   }
   // A completion awaiting confirmation needs one more look even if the DOM stays quiet.
   // (Timers can be throttled in hidden tabs; the heartbeat re-evaluates as a backstop.)
-  if ((tracker.pending || sidebar.pending) && confirmTimer === null) {
+  if (tracker.pending && confirmTimer === null) {
     confirmTimer = setTimeout(() => { confirmTimer = null; evaluate(); }, confirmMs + 50);
   }
 }
@@ -115,7 +122,10 @@ window.addEventListener('message', (ev) => {
   if (!d || d[MARK] !== true) return;
   pageNotificationsSeen++;
   const { state, rule } = classifyNotificationText(String(d.title ?? ''), String(d.body ?? ''));
-  emit({ state, source: 'page-notification', confidence: rule === 'notif:unclassified' ? 'medium' : 'high', evidence: rule, at: Date.now() });
+  // Unclassified text only counts in diagnostics: it used to become "needs_input" and raised alerts
+  // with nothing to answer. The DOM and sidebar signals still cover those sessions.
+  if (rule === 'notif:unclassified') { unclassifiedNotifications++; return; }
+  emit({ state, source: 'page-notification', confidence: 'high', evidence: rule, at: Date.now() });
 });
 
 // Heartbeat lets the service worker tell "page alive but quiet" from "page gone".
@@ -126,7 +136,7 @@ setInterval(() => {
 }, 15000);
 
 function heartbeat() {
-  send({ type: 'heartbeat', url: location.href, title: document.title, diag: diagnostics(), remote: sidebar.current(sidebarEntries), usage: parseUsage(document) });
+  send({ type: 'heartbeat', url: location.href, title: document.title, diag: diagnostics(), remote: sidebar.current(sidebarEntries), usage: parseUsage(document), threads: parseThreadPane(document, location.origin) });
 }
 
 document.addEventListener('freeze', () => pageDetectorApplies() && emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'page-frozen', at: Date.now() }));

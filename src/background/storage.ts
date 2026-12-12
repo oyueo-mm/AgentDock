@@ -1,5 +1,6 @@
 import type { AlertRecord, SessionRecord, SessionState, Settings, UsageSnapshot } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
+import type { ProjectSignalState } from '../core/project-signal';
 
 export interface PersistedState {
   sessions: Record<string, SessionRecord>;
@@ -12,6 +13,8 @@ export interface PersistedState {
   lastAlertAt: Record<string, number>;
   lastAlertKey?: Record<string, string>;
   usage?: UsageSnapshot;
+  /** Per project/session sidebar signal generations (alert identity across tabs, reloads and updates). */
+  projectSignals?: Record<string, ProjectSignalState>;
 }
 
 const EMPTY: PersistedState = { sessions: {}, lastNotified: {}, alerts: [], tabs: {}, heartbeats: {}, lastAlertAt: {} };

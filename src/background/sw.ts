@@ -1,6 +1,8 @@
 import { alertGroup, applyObservation, cleanTitle, type NotifyState } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
-import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings } from '../core/types';
+import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings, ThreadInfo } from '../core/types';
+import { applySidebarSignal, stateForSignal, type SidebarSignal } from '../core/project-signal';
+import { projectKeyOf } from '../core/alert-policy';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
 import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
@@ -11,6 +13,11 @@ import { getSettings, withState, type PersistedState } from './storage';
 const HEARTBEAT_LOST_MS = 5 * 60_000;
 const MAX_RENOTIFY = 5;
 const diagByTab = new Map<number, DetectorDiagnostics>();
+/** Latest thread pane per project key (names only), from whichever tab shows that project. */
+const threadsByProject = new Map<string, ThreadInfo[]>();
+const threadsReady = chrome.storage.session.get('threads').then((r) => {
+  for (const [k, v] of Object.entries((r.threads as Record<string, ThreadInfo[]> | undefined) ?? {})) if (!threadsByProject.has(k)) threadsByProject.set(k, v);
+}).catch(() => {});
 
 // ---------- alerts ----------
 
@@ -33,7 +40,7 @@ const TITLE: Record<NotifyState, string> = {
 // an older alert on the other key can never swallow a genuinely new event.
 const CROSS_KEY_WINDOW_MS = 15_000;
 
-function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord | null {
+function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number, reason: string): AlertRecord | null {
   const group = alertGroup(session.sessionKey, state);
   const last = s.lastAlertAt[group] ?? 0;
   const lastKey = s.lastAlertKey?.[group];
@@ -42,27 +49,70 @@ function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecor
   // Only collapse when the *other* key of the pair already announced it; a repeat on the
   // same key is a new event (the reducer already dedupes same-key repeats).
   if (now - last < CROSS_KEY_WINDOW_MS && lastKey !== undefined && lastKey !== session.sessionKey) return null;
-  const alert: AlertRecord = { id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now, label: session.label, read: false, renotifyCount: 0 };
+  const target = threadTarget(session, state);
+  const alert: AlertRecord = {
+    id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now,
+    label: target.label, read: false, renotifyCount: 0, reason, targetUrl: target.url,
+  };
   s.alerts.push(alert);
   void showSystemAlert(alert, settings, false);
   return alert;
 }
 
+/**
+ * Name the exact thread when the project's thread pane is known: the one unread thread in the
+ * matching group. With several candidates the alert names the count instead of guessing one.
+ */
+function threadTarget(session: SessionRecord, state: NotifyState): { label: string; url?: string } {
+  if (session.sessionKey !== projectKeyOf(session.sessionKey) || !session.sessionKey.includes('/code/project/')) {
+    return { label: session.label, url: session.url };
+  }
+  const threads = threadsByProject.get(session.sessionKey) ?? [];
+  const groups: Array<ThreadInfo['group']> = state === 'needs_input' || state === 'needs_approval' ? ['waiting'] : ['review', 'waiting', 'idle', 'other'];
+  const c = threads.filter((t) => t.unread && groups.includes(t.group));
+  if (c.length === 1) return { label: `${session.label} · ${c[0]!.name}`, url: c[0]!.url };
+  if (c.length > 1) return { label: `${session.label} · 스레드 ${c.length}개` };
+  return { label: session.label };
+}
+
 async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat: boolean, force = false) {
   const d = force ? { system: true, sound: settings.soundEnabled } : deliveryFor(settings, alert.sessionKey, alert.state, Date.now());
   if (!d.system) return;
+  if (!force && settings.skipWhenViewing && (await isViewing(alert))) {
+    alert.suppressed = 'viewing';
+    void withState((s) => { const a = s.alerts.find((x) => x.id === alert.id); if (a) a.suppressed = 'viewing'; });
+    return;
+  }
   const state = alert.state as NotifyState;
   const needsAction = state === 'needs_approval' || state === 'needs_input';
+  const why = alert.reason ? ` 근거: ${alert.reason}.` : '';
   await chrome.notifications.create(alert.id, {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: `${isRepeat ? '[다시 알림] ' : ''}${TITLE[state]} · ${alert.label}`,
-    message: (needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 세션으로 이동합니다.' : '클릭하면 세션으로 이동합니다.') + (await queuedHint(alert.sessionKey, state)),
+    message: (needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 이동합니다.' : '클릭하면 이동합니다.') + why + (await queuedHint(alert.sessionKey, state)),
     priority: needsAction ? 2 : 1,
     requireInteraction: needsAction,
     silent: d.sound, // our own sound replaces the OS default when enabled
   });
   if (d.sound) await playSound(soundFor(state), settings.volume).catch(() => {});
+}
+
+/** The user is looking at this thread (or at the project the event belongs to) right now. */
+async function isViewing(alert: AlertRecord): Promise<boolean> {
+  try {
+    const win = await chrome.windows.getLastFocused();
+    if (!win.focused) return false;
+    const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
+    const key = tab?.url ? sessionKeyFromUrl(tab.url) : null;
+    if (!key) return false;
+    const targetKey = alert.targetUrl ? sessionKeyFromUrl(alert.targetUrl) : null;
+    if (key === alert.sessionKey || (targetKey && key === targetKey)) return true;
+    // A project-level event while the project page itself (no specific thread) is open.
+    return alert.sessionKey === projectKeyOf(alert.sessionKey) && key === alert.sessionKey;
+  } catch {
+    return false;
+  }
 }
 
 /** "대기열 N개" hint on completion alerts: the next instruction is ready to go. */
@@ -82,9 +132,10 @@ async function refreshBadge(s: PersistedState) {
 
 // ---------- observations ----------
 
-async function handleObservation(obs: Observation, url: string, title: string, tabId?: number, windowId?: number, remote = false) {
+async function handleObservation(obs: Observation, url: string, title: string, tabId?: number, windowId?: number, remote = false, signal?: SidebarSignal) {
   const sessionKey = sessionKeyFromUrl(url);
   if (!sessionKey) return;
+  await threadsReady; // after a service-worker restart, thread names must be back before labelling alerts
   await withState(async (s, settings) => {
     // The tab switched sessions (SPA navigation): the old session lost its tab.
     if (remote) { tabId = undefined; windowId = undefined; }
@@ -93,19 +144,54 @@ async function handleObservation(obs: Observation, url: string, title: string, t
       if (prevKey && prevKey !== sessionKey) markDisconnected(s, prevKey, 'tab-navigated-away', obs.at);
       s.tabs[String(tabId)] = sessionKey;
     }
-    const res = applyObservation(s.sessions[sessionKey], { sessionKey, url, title, tabId, windowId }, obs, settings, s.lastNotified[sessionKey] ?? null);
+    const prev = s.sessions[sessionKey];
+    let reason = obs.evidence;
+    if (signal) {
+      // Sidebar: the alert is decided by signal generation, persisted across tabs/reloads/updates.
+      const r = applySidebarSignal(s.projectSignals?.[sessionKey], signal, obs.at);
+      if (!r.applied) { s.heartbeats[sessionKey] = Math.max(s.heartbeats[sessionKey] ?? 0, obs.at); return; }
+      s.projectSignals = { ...(s.projectSignals ?? {}), [sessionKey]: r.next };
+      // The user caught up with this project: whatever comes next is a new event, so the
+      // thread/project pairing window must not swallow it.
+      if (signal.kind === 'none') for (const k of ['completed', 'attention', 'problem']) delete s.lastAlertAt[`${sessionKey}|${k}`];
+      // A session open in a tab is tracked by its own page detector (finer: approvals, replies);
+      // its sidebar row must not overwrite that state or alert a second time.
+      if (!sessionKey.includes('/code/project/') && Object.values(s.tabs).includes(sessionKey)) {
+        s.heartbeats[sessionKey] = Math.max(s.heartbeats[sessionKey] ?? 0, obs.at);
+        return;
+      }
+      obs = { ...obs, state: stateForSignal(signal), alert: r.alert?.state ?? null };
+      if (r.alert) reason = `사이드바: ${r.alert.reason}`;
+    } else if (prev && tabId !== undefined && prev.tabId !== undefined && tabId !== prev.tabId && obs.at < prev.stateSince) {
+      // Another tab showing the same session reports something older than the current state
+      // (throttled background tab): never let it reverse the state.
+      s.heartbeats[sessionKey] = Math.max(s.heartbeats[sessionKey] ?? 0, obs.at);
+      return;
+    } else {
+      reason = REASON[obs.evidence] ?? obs.evidence;
+    }
+    const res = applyObservation(prev, { sessionKey, url, title, tabId, windowId }, obs, settings, s.lastNotified[sessionKey] ?? null);
     s.sessions[sessionKey] = res.session;
     s.lastNotified[sessionKey] = res.lastNotified;
     s.heartbeats[sessionKey] = obs.at;
-    if (res.alert) raiseAlert(s, settings, res.session, res.alert, obs.at);
+    if (res.alert) raiseAlert(s, settings, res.session, res.alert, obs.at, reason);
     // Only real progress resolves an attention alert; unknown (reload, freeze) is not a resolution.
     if (res.changed && (res.session.state === 'working' || res.session.state === 'idle' || res.session.state === 'disconnected')) resolveAlerts(s, sessionKey);
     await refreshBadge(s);
   });
 }
 
+/** Human-readable alert grounds (no page text). */
+const REASON: Record<string, string> = {
+  'working-ended-new-reply': '실행이 끝나고 새 응답이 표시됨',
+  'working-ended': '실행 종료 (응답 확인 불가)',
+  'approval-buttons': '승인 버튼 표시',
+  'limit-banner': '한도 배너 표시',
+  'error-alert': '오류 표시',
+};
+
 /** Sidebar entries seen by any Claude Code tab: refresh liveness and re-sync unknown ones. */
-async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string; state: SessionState }>, usage: string | null) {
+async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string; state: SessionState; signal?: SidebarSignal }>, usage: string | null) {
   const now = Date.now();
   const resync = await withState((s) => {
     if (usage) s.usage = { label: usage, at: now };
@@ -120,7 +206,9 @@ async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string;
     return out;
   });
   for (const e of resync) {
-    await handleObservation({ state: e.state, source: 'dom-rule', confidence: 'medium', evidence: 'sidebar:resync', at: now }, e.url, e.name, undefined, undefined, true);
+    // State only: a re-sync never alerts and never advances signal generations (its timestamp is the
+    // worker's, so it must not make a page's in-flight signal look stale).
+    await handleObservation({ state: e.state, source: 'dom-rule', confidence: 'low', evidence: 'sidebar:resync', at: now, alert: null }, e.url, e.name, undefined, undefined, true);
   }
 }
 
@@ -136,7 +224,7 @@ function markDisconnected(s: PersistedState, key: string, evidence: string, at: 
   s.sessions[key] = { ...sess, state: 'disconnected', confidence: 'high', evidence, source: 'lifecycle', stateSince: at, tabId: undefined };
 }
 
-type PanelMessage = { type: string; target?: string; sessionKey?: string; kind?: 'completed' | 'attention' | 'error' };
+type PanelMessage = { type: string; target?: string; sessionKey?: string; targetUrl?: string; kind?: 'completed' | 'attention' | 'error' };
 
 chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   const msg = raw as ContentMessage | PanelMessage;
@@ -146,13 +234,22 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
   switch (msg.type) {
     case 'observation': {
       const m = msg as Extract<ContentMessage, { type: 'observation' }>;
-      void handleObservation(m.obs, m.url, m.title, tabId, windowId, m.remote === true);
+      void handleObservation(m.obs, m.url, m.title, tabId, windowId, m.remote === true, m.signal);
       return false;
     }
     case 'heartbeat': {
       const m = msg as Extract<ContentMessage, { type: 'heartbeat' }>;
       if (tabId !== undefined) diagByTab.set(tabId, m.diag);
       const key = sessionKeyFromUrl(m.url);
+      // Group by the project each thread link belongs to (the pane lists one project's threads).
+      const byProject = new Map<string, ThreadInfo[]>();
+      for (const t of (m.threads ?? []).slice(0, 200)) {
+        const tk = sessionKeyFromUrl(t.url);
+        if (tk) byProject.set(projectKeyOf(tk), [...(byProject.get(projectKeyOf(tk)) ?? []), t]);
+      }
+      for (const [pk, list] of byProject) threadsByProject.set(pk, list);
+      // Survive service-worker restarts (session storage: memory only, cleared with the browser).
+      if (byProject.size) void chrome.storage.session.set({ threads: Object.fromEntries(threadsByProject) });
       void handleRemoteHeartbeat(m.remote ?? [], m.usage);
       if (!key) return false;
       void withState((s) => {
@@ -174,7 +271,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       void withState((s) => s).then(async (s) => reply({ state: s, settings: await getSettings(), diag: Object.fromEntries(diagByTab) }));
       return true;
     case 'panel:focus':
-      void focusSession(String((msg as PanelMessage).sessionKey)).then(() => reply({ ok: true }));
+      void focusSession(String((msg as PanelMessage).sessionKey), (msg as PanelMessage).targetUrl).then(() => reply({ ok: true }));
       return true;
     case 'panel:test-sound':
       void getSettings().then((st) => playSound((msg as PanelMessage).kind ?? 'completed', st.volume)).then(() => reply({ ok: true }));
@@ -206,7 +303,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
 
 // ---------- focusing the source session ----------
 
-async function focusSession(sessionKey: string) {
+async function focusSession(sessionKey: string, targetUrl?: string) {
   const { sess } = await withState(async (s) => {
     const sess = s.sessions[sessionKey];
     for (const a of s.alerts) if (a.sessionKey === sessionKey) a.read = true;
@@ -215,6 +312,22 @@ async function focusSession(sessionKey: string) {
     return { sess };
   });
   if (!sess) return;
+  const exact = targetUrl ? sessionKeyFromUrl(targetUrl) : null;
+  if (targetUrl && exact && exact !== sess.sessionKey && safeUrl(targetUrl)?.startsWith('https://claude.ai/code/')) {
+    // A specific thread of the project: reuse a tab already on it, else the project's tab, else open one.
+    const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+    const onThread = tabs.find((t) => t.url && sessionKeyFromUrl(t.url) === exact);
+    const onProject = tabs.find((t) => t.url && projectKeyOf(sessionKeyFromUrl(t.url) ?? '') === sess.sessionKey);
+    const t = onThread ?? onProject;
+    if (t?.id !== undefined) {
+      await chrome.tabs.update(t.id, onThread ? { active: true } : { active: true, url: targetUrl });
+      if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+    } else {
+      const created = await chrome.tabs.create({ url: targetUrl });
+      if (created.windowId !== undefined) await chrome.windows.update(created.windowId, { focused: true });
+    }
+    return;
+  }
   const tab = await findTabFor(sess);
   if (tab?.id !== undefined) {
     await chrome.tabs.update(tab.id, { active: true });
@@ -239,7 +352,11 @@ chrome.notifications.onClicked.addListener((id) => {
   void chrome.notifications.clear(id);
   if (!id.startsWith('ad:') || id.startsWith('ad:test:') || id.startsWith('ad:update:')) return;
   const key = id.slice(3, id.lastIndexOf(':'));
-  void focusSession(key);
+  void (async () => {
+    const st = (await chrome.storage.local.get('state')).state as PersistedState | undefined;
+    const target = st?.alerts.find((a) => a.id === id)?.targetUrl;
+    await focusSession(key, target);
+  })();
 });
 
 // ---------- tab lifecycle ----------
@@ -278,7 +395,8 @@ chrome.alarms.onAlarm.addListener((a) => {
     if (settings.renotifyMinutes > 0) {
       for (const al of s.alerts) {
         const sess = s.sessions[al.sessionKey];
-        if (al.read || al.state === 'completed' || al.renotifyCount >= MAX_RENOTIFY) continue;
+        // Only an unresolved approval request is worth repeating; waiting/review states are not.
+        if (al.read || al.state !== 'needs_approval' || al.renotifyCount >= MAX_RENOTIFY) continue;
         if (sess?.state === 'unknown') continue; // can't tell yet: keep the reminder alive
         if (!sess || sess.state !== al.state) { al.renotifyCount = MAX_RENOTIFY; continue; } // resolved
         const last = al.at + (al.renotifyCount + 1) * settings.renotifyMinutes * 60_000;

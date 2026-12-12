@@ -52,3 +52,24 @@ export const CLAUDE_CODE_WEB_RULES: DomRule[] = [
 
 /** Priority when several rules match at once. Lower index wins. */
 export const STATE_PRIORITY: SessionState[] = ['needs_approval', 'needs_input', 'limit_reached', 'error', 'working'];
+
+/**
+ * Identity of the newest Claude reply on a thread/session page, used to tell a run
+ * that wrote to the user from a silent background wake (PR/CI events wake threads,
+ * which run for a few seconds and stop without replying). Observed 2026-12-12: each
+ * reply is an <article> with an accessible heading "Claude 응답: …".
+ * Only a short hash plus the reply count leaves this function; text is never stored or sent.
+ * Returns null when no reply heading is found (then completion falls back to the run ending).
+ */
+const REPLY_HEADING = /^(Claude 응답|Claude의 응답|Claude's response|Claude response|Response from Claude)\s*:/i;
+
+export function lastReplySignature(doc: Document): string | null {
+  const heads = Array.from(doc.querySelectorAll('article h1, article h2, article h3, article h4, article h5, article h6, article [role="heading"]'))
+    .map((h) => (h.textContent ?? '').trim())
+    .filter((t) => REPLY_HEADING.test(t));
+  const last = heads[heads.length - 1];
+  if (last === undefined) return null;
+  let h = 0;
+  for (let i = 0; i < last.length; i++) h = (h * 31 + last.charCodeAt(i)) | 0;
+  return `${heads.length}:${(h >>> 0).toString(36)}`;
+}

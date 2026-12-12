@@ -1,4 +1,5 @@
-import type { SessionState } from '../../core/types';
+import type { SessionState, ThreadInfo } from '../../core/types';
+import { stateForSignal, type SidebarSignal } from '../../core/project-signal';
 
 /**
  * The claude.ai/code left sidebar lists projects and sessions on every Code page,
@@ -16,11 +17,15 @@ export interface SidebarEntry {
   kind: 'project' | 'session';
   name: string;
   state: SessionState;
+  /** Raw status of the label; alerts are derived from its generations in the service worker. */
+  signal: SidebarSignal;
   evidence: string;
 }
 
 const WAITING = /(\d+)\s*개\s*스레드가\s*내\s*응답을\s*기다리고|(\d+)\s+threads?\s+(?:is |are )?waiting for (?:your|you)|waiting for your (?:response|reply|input)|응답을 기다리고/i;
 const RUNNING = /실행\s*중|\brunning\b|in progress|진행\s*중/i;
+// "<project>, 읽지 않은 메시지" (observed 2026-12-12): the project has a reply the user has not opened.
+const UNREAD = /읽지\s*않은\s*메시지|unread/i;
 
 function accessibleLabel(el: Element): string {
   return (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -43,12 +48,16 @@ export function parseSidebar(doc: Document, origin = 'https://claude.ai'): Sideb
     const label = accessibleLabel(a);
     if (!label) continue;
     const kind = href.startsWith('/code/project/') ? 'project' : 'session';
-    let state: SessionState = 'idle';
+    const status = label.slice(label.indexOf(',') + 1);
+    let signal: SidebarSignal = { kind: 'none' };
     let evidence = 'sidebar:no-status';
-    if (WAITING.test(label)) { state = 'needs_input'; evidence = 'sidebar:waiting-for-user'; }
-    else if (RUNNING.test(label)) { state = 'working'; evidence = 'sidebar:running'; }
+    const w = label.includes(',') ? WAITING.exec(status) : null;
+    if (w) { signal = { kind: 'waiting', count: Number(w[1] ?? w[2] ?? 1) || 1 }; evidence = 'sidebar:waiting-for-user'; }
+    else if (label.includes(',') && RUNNING.test(status)) { signal = { kind: 'running' }; evidence = 'sidebar:running'; }
+    else if (label.includes(',') && UNREAD.test(status)) { signal = { kind: 'unread' }; evidence = 'sidebar:unread'; }
+    const state = stateForSignal(signal);
     const url = origin + href;
-    if (!out.has(url)) out.set(url, { url, kind, name: baseName(label), state, evidence });
+    if (!out.has(url)) out.set(url, { url, kind, name: baseName(label), state, signal, evidence });
   }
   return [...out.values()];
 }
@@ -62,44 +71,62 @@ export function parseUsage(doc: Document): string | null {
   return null;
 }
 
+const sigKey = (g: SidebarSignal) => (g.kind === 'waiting' ? `waiting:${g.count}` : g.kind);
+
 /**
- * Tracks sidebar entries within one page lifetime. Emits only changes.
- * working -> idle becomes "completed"; the first sighting is reported as-is.
+ * Tracks sidebar entries within one page lifetime and emits raw signal changes.
+ * It deliberately does not turn "running ended" into "completed": deciding what is
+ * a new event (and deduplicating across tabs, reloads and updates) happens in the
+ * service worker with persisted per-project generations (core/project-signal.ts).
  */
 export class SidebarTracker {
-  private seen = new Map<string, SessionState>();
-  private idleSince = new Map<string, number>();
+  private seen = new Map<string, string>();
 
-  /** True while some running -> idle change waits for confirmation. */
-  get pending(): boolean {
-    return this.idleSince.size > 0;
-  }
-
-  diff(entries: SidebarEntry[], now = Date.now(), confirmMs = 0): Array<SidebarEntry & { state: SessionState }> {
-    const changes: Array<SidebarEntry & { state: SessionState }> = [];
+  diff(entries: SidebarEntry[]): SidebarEntry[] {
+    const changes: SidebarEntry[] = [];
     for (const e of entries) {
-      const prev = this.seen.get(e.url);
-      let state = e.state;
-      let evidence = e.evidence;
-      if (state !== 'idle') this.idleSince.delete(e.url);
-      if (prev === 'working' && state === 'idle') {
-        const since = this.idleSince.get(e.url) ?? now;
-        this.idleSince.set(e.url, since);
-        if (now - since < confirmMs) continue; // "실행 중" can blink off between steps
-        this.idleSince.delete(e.url);
-        state = 'completed';
-        evidence = 'sidebar:running-ended';
-      }
-      if (prev === 'completed' && state === 'idle') continue;
-      if (prev === state) continue;
-      this.seen.set(e.url, state);
-      changes.push({ ...e, state, evidence });
+      const k = sigKey(e.signal);
+      if (this.seen.get(e.url) === k) continue;
+      this.seen.set(e.url, k);
+      changes.push(e);
     }
     return changes;
   }
 
-  /** Current tracked state of each visible entry (for heartbeat re-sync). */
-  current(entries: SidebarEntry[]): Array<{ url: string; name: string; state: SessionState }> {
-    return entries.map((e) => ({ url: e.url, name: e.name, state: this.seen.get(e.url) ?? e.state }));
+  /** Current status of each visible entry (for heartbeat liveness / re-sync). */
+  current(entries: SidebarEntry[]): Array<{ url: string; name: string; state: SessionState; signal: SidebarSignal }> {
+    return entries.map((e) => ({ url: e.url, name: e.name, state: e.state, signal: e.signal }));
   }
+}
+
+/**
+ * Thread pane on a project page (observed 2026-12-12): threads are grouped under
+ * headings "진행 중 · N", "내 답변 대기 중 · N", "검토 준비 완료 · N", "유휴 · N",
+ * and unread thread links end with " 읽지 않음". Only names/links/flags are read,
+ * to label alerts with the exact thread and open it on click.
+ */
+const GROUPS: Array<[RegExp, ThreadInfo['group']]> = [
+  [/^(진행\s*중|in progress|running)/i, 'running'],
+  [/^(내\s*답변\s*대기\s*중|waiting (on|for) (me|you))/i, 'waiting'],
+  [/^(검토\s*준비\s*완료|ready for review)/i, 'review'],
+  [/^(유휴|idle)/i, 'idle'],
+];
+const UNREAD_SUFFIX = /\s*(읽지\s*않음|unread)\s*$/i;
+
+export function parseThreadPane(doc: Document, origin = 'https://claude.ai'): ThreadInfo[] {
+  const out = new Map<string, ThreadInfo>();
+  for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href*="/code/project/chan_"][href*="thread="]'))) {
+    const container = a.closest('[role="group"], section');
+    const heading = (container?.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]')?.textContent ?? '').trim();
+    if (!heading) continue; // message bodies also link threads; only the grouped pane counts
+    const group = GROUPS.find(([re]) => re.test(heading))?.[1] ?? 'other';
+    const raw = (a.getAttribute('aria-label') ?? a.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const name = raw.replace(UNREAD_SUFFIX, '').trim().slice(0, 80);
+    if (!name) continue;
+    const url = new URL(a.getAttribute('href') ?? '', origin).toString();
+    const prev = out.get(url);
+    const unread = UNREAD_SUFFIX.test(raw) || !!prev?.unread;
+    out.set(url, { url, name: prev && prev.name.length <= name.length ? prev.name : name, group, unread });
+  }
+  return [...out.values()];
 }

@@ -54,7 +54,8 @@ async function step(name, fn) {
 }
 
 // Speed up: completion threshold 1s.
-await sw.evaluate(() => chrome.storage.local.set({ settings: { minWorkingMsForCompletion: 1000, completionConfirmMs: 300 } }));
+// "Skip when viewing" is exercised in its own step; elsewhere the test tab is always in front.
+await sw.evaluate(() => chrome.storage.local.set({ settings: { minWorkingMsForCompletion: 1000, completionConfirmMs: 300, skipWhenViewing: false } }));
 
 const page = await ctx.newPage();
 await page.goto('https://claude.ai/code/session_e2e1');
@@ -95,22 +96,81 @@ await step('page notification "finished" -> completed', async () => {
   await waitFor('completed', async () => (await sessState()) === 'completed', 1500); // notification path is near-instant
   await page.evaluate(() => window.fake.working(false));
 });
-await step('sidebar: background project running -> completed alert (single tab watches all projects)', async () => {
-  const pk = 'claude-code-web:/code/project/chan_fakeA';
-  await page.evaluate(() => window.fake.project('실행 중'));
-  await waitFor('project working', async () => (await state()).sessions[pk]?.state === 'working');
-  await page.evaluate(() => window.fake.project(''));
-  await waitFor('project completed', async () => (await state()).sessions[pk]?.state === 'completed');
-  const s = await state();
-  assert.equal(s.sessions[pk].label, 'Fake Project A');
-  assert.equal(s.alerts.filter((a) => a.sessionKey === pk && a.state === 'completed').length, 1);
+await step('background wake on the open thread (run without a new reply) -> idle, no alert', async () => {
+  await new Promise((r) => setTimeout(r, 1700)); // previous run ended too short to count: a later run starts fresh
+  await page.evaluate(() => window.fake.reply('first'));
+  const before = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.working(true));
+  await waitFor('working', async () => (await sessState()) === 'working');
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.evaluate(() => window.fake.working(false));
+  await waitFor('idle', async () => (await sessState()) === 'idle').catch(async (e) => { const x = (await state()).sessions[key]; throw new Error(`${e.message} state=${x.state} ev=${x.evidence}`); });
+  assert.equal((await state()).sessions[key].evidence, 'working-ended-no-new-reply');
+  assert.equal((await state()).alerts.length, before, 'silent wake must not alert');
 });
-await step('sidebar: project waiting for user -> needs_input alert', async () => {
-  const pk = 'claude-code-web:/code/project/chan_fakeA';
-  await page.evaluate(() => window.fake.project('1개 스레드가 내 응답을 기다리고 있습니다'));
-  await waitFor('project waiting', async () => (await state()).sessions[pk]?.state === 'needs_input');
-  assert.ok((await state()).alerts.some((a) => a.sessionKey === pk && a.state === 'needs_input'));
+await step('run that writes a new reply -> one completed alert with its grounds', async () => {
+  const before = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.working(true));
+  await waitFor('working', async () => (await sessState()) === 'working');
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.evaluate(() => { window.fake.reply('second'); window.fake.working(false); });
+  await waitFor('completed', async () => (await sessState()) === 'completed');
+  const s = await state();
+  assert.equal(s.alerts.length, before + 1);
+  assert.equal(s.alerts.at(-1).reason, '실행이 끝나고 새 응답이 표시됨');
+});
+const PK = 'claude-code-web:/code/project/chan_fakeA';
+const pkAlerts = async (st) => (await state()).alerts.filter((a) => a.sessionKey === PK && (!st || a.state === st)).length;
+await step('sidebar: running on/off repeatedly (PR/CI wakes) -> no alerts', async () => {
+  const before = await pkAlerts();
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.fake.project('실행 중'));
+    await waitFor('project working', async () => (await state()).sessions[PK]?.state === 'working');
+    await page.evaluate(() => window.fake.project(''));
+    await waitFor('project idle', async () => (await state()).sessions[PK]?.state === 'idle');
+  }
+  assert.equal((await state()).sessions[PK].label, 'Fake Project A');
+  assert.equal(await pkAlerts(), before);
+});
+await step('sidebar: new unread reply -> one completed alert per unread episode', async () => {
+  const before = await pkAlerts('completed');
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('unread', async () => (await state()).sessions[PK]?.state === 'completed');
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w2', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('unread2', async () => (await state()).sessions[PK]?.state === 'completed');
+  assert.equal(await pkAlerts('completed'), before + 1, 'same unread episode alerts once');
   await page.evaluate(() => window.fake.project(''));
+  await waitFor('read', async () => (await state()).sessions[PK]?.state === 'idle');
+});
+await step('sidebar: waiting threads alert only when the count rises', async () => {
+  const before = await pkAlerts('needs_input');
+  const set = async (label, st) => { await page.evaluate((l) => window.fake.project(l), label); await waitFor(label, async () => (await state()).sessions[PK]?.state === st); };
+  await set('1개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  await set('실행 중', 'working');
+  await set('1개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  assert.equal(await pkAlerts('needs_input'), before + 1, 'same waiting thread after a wake: no repeat');
+  await set('2개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(await pkAlerts('needs_input'), before + 2, 'a new waiting thread alerts');
+  const last = (await state()).alerts.at(-1);
+  assert.equal(last.reason, '사이드바: 응답 대기 스레드 1→2개');
+});
+await step('reload / second tab replays the sidebar: no repeated alert', async () => {
+  const before = (await state()).alerts.length;
+  await page.reload();
+  const p2 = await ctx.newPage();
+  await p2.goto('https://claude.ai/code/session_e2e2');
+  await p2.evaluate(() => window.fake.project('2개 스레드가 내 응답을 기다리고 있습니다'));
+  await page.evaluate(() => window.fake.project('2개 스레드가 내 응답을 기다리고 있습니다'));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal((await state()).alerts.length, before);
+  await p2.close();
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('reset', async () => (await state()).sessions[PK]?.state === 'idle');
 });
 await step('usage label captured on heartbeat', async () => {
   await waitFor('usage', async () => (await state()).usage?.label?.includes('12%'), 20000);
@@ -120,13 +180,15 @@ await step('pause: alerts recorded but no system notification', async () => {
   const before = (await notifIds()).length;
   const alertsBefore = (await state()).alerts.length;
   await page.evaluate(() => window.fake.project('실행 중'));
-  await waitFor('w', async () => (await state()).sessions['claude-code-web:/code/project/chan_fakeA']?.state === 'working');
-  await page.evaluate(() => window.fake.project(''));
-  await waitFor('c', async () => (await state()).sessions['claude-code-web:/code/project/chan_fakeA']?.state === 'completed');
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('c', async () => (await state()).sessions[PK]?.state === 'completed');
   await new Promise((r) => setTimeout(r, 300));
   assert.equal((await state()).alerts.length, alertsBefore + 1, 'still recorded');
   assert.equal((await notifIds()).length, before, 'no new system notification while paused');
   await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, pausedUntil: 0 } })));
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('read', async () => (await state()).sessions[PK]?.state === 'idle');
 });
 await step('thread page + its project in sidebar => one completion alert', async () => {
   const tp = await ctx.newPage();
@@ -143,24 +205,28 @@ await step('thread page + its project in sidebar => one completion alert', async
   await waitFor('both working', async () => { const s = await state(); return s.sessions[tk]?.state === 'working' && s.sessions[pk]?.state === 'working'; });
   await new Promise((r) => setTimeout(r, 1100));
   const before = (await state()).alerts.filter((a) => a.state === 'completed' && a.sessionKey.includes('chan_fakeA')).length;
-  await tp.evaluate(() => { window.fake.working(false); window.fake.project(''); });
+  await tp.evaluate(() => { window.fake.working(false); window.fake.project('읽지 않은 메시지'); });
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지')); // every tab shows the same sidebar
   await waitFor('both completed', async () => { const s = await state(); return s.sessions[tk]?.state === 'completed' && s.sessions[pk]?.state === 'completed'; });
   await new Promise((r) => setTimeout(r, 300));
   const after = (await state()).alerts.filter((a) => a.state === 'completed' && a.sessionKey.includes('chan_fakeA')).length;
   assert.equal(after - before, 1);
   await tp.close();
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('read', async () => (await state()).sessions[pk]?.state === 'idle');
 });
 await step('no duplicate tab when focusing an open session', async () => {
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
   const before = ctx.pages().length;
+  const stBefore = (await state()).sessions[key].state;
   await panel.evaluate((k) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: k }), key);
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(ctx.pages().length, before);
   const s = await state();
   assert.ok(s.alerts.filter((a) => a.sessionKey === key).every((a) => a.read), 'alerts marked read');
-  assert.equal(s.sessions[key].state, 'completed', 'reading does not change state');
+  assert.equal(s.sessions[key].state, stBefore, 'reading does not change state');
   await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:test-sound', kind: 'attention' }));
   const ctxs = await sw.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }));
   assert.equal(ctxs.length, 1, 'offscreen audio document created');
@@ -240,6 +306,49 @@ await step('IdeaDock backup import: local only, links ideas to projects, adds dr
   assert.deepEqual(requests, [], 'no network requests from the import');
   await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
   await panel.close();
+});
+await step('alert names the exact thread and opens it on click', async () => {
+  await page.evaluate(() => window.fake.threads(true));
+  await page.reload(); // the fixture keeps its pane across reloads; the load-time heartbeat carries it
+  await new Promise((r) => setTimeout(r, 500));
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('unread', async () => (await state()).sessions[PK]?.state === 'completed');
+  const a = (await state()).alerts.at(-1);
+  assert.equal(a.label, 'Fake Project A · Synthetic thread');
+  assert.equal(a.targetUrl, 'https://claude.ai/code/project/chan_fakeA?thread=t7');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  const opened = ctx.waitForEvent('page');
+  await panel.evaluate((x) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: x.k, targetUrl: x.u }), { k: PK, u: a.targetUrl });
+  const tp = await opened;
+  await tp.waitForLoadState();
+  assert.equal(tp.url(), a.targetUrl, 'opens the exact thread');
+  await tp.close(); await panel.close();
+  await page.evaluate(() => { window.fake.threads(false); window.fake.project(''); });
+  await waitFor('read', async () => (await state()).sessions[PK]?.state === 'idle');
+});
+await step('skip when viewing: alert recorded, no system notification', async () => {
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: true } })));
+  await page.bringToFront();
+  const viewing = await sw.evaluate(async () => { const w = await chrome.windows.getLastFocused(); const [t] = await chrome.tabs.query({ active: true, windowId: w.id }); return { focused: w.focused, url: t?.url }; });
+  await new Promise((r) => setTimeout(r, 500));
+  const n = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.working(true));
+  await waitFor('working', async () => (await sessState()) === 'working');
+  await new Promise((r) => setTimeout(r, 1200));
+  await page.evaluate(() => { window.fake.reply('third'); window.fake.working(false); });
+  await waitFor('completed', async () => (await sessState()) === 'completed');
+  await new Promise((r) => setTimeout(r, 500));
+  const s = await state();
+  assert.equal(s.alerts.length, n + 1, 'recorded');
+  if (viewing.focused) {
+    assert.equal(s.alerts.at(-1).suppressed, 'viewing', JSON.stringify({ viewing, last: s.alerts.at(-1) }));
+    const last = s.alerts.at(-1);
+    assert.ok(!(await notifIds()).includes(last.id), 'no system notification while viewing');
+  } else results.push(`     (headless window not focused: viewing check skipped, url=${viewing.url})`);
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: false } })));
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
