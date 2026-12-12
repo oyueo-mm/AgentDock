@@ -5,7 +5,7 @@
   "baseBranch": "main",
   "branchPrefix": "harness/",
   "maxActiveTasks": 1,
-  "maxDispatchPerDay": 4,
+  "maxDispatchPerDay": 1,
   "maxAttemptsPerTask": 3,
   "maxFixRounds": 3,
   "claimLeaseHours": 6,

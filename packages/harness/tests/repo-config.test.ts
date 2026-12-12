@@ -14,7 +14,9 @@ describe('.harness files', () => {
     expect(['dry_run', 'live']).toContain(cfg.mode); // live also needs repo variable HARNESS_LIVE=true
     expect(cfg.autoMergeRisks).toEqual([]);
     expect(cfg.automation).toBe('supervised');
-    expect([cfg.maxActiveTasks, cfg.maxDispatchPerDay, cfg.maxAttemptsPerTask]).toEqual([1, 4, 3]);
+    expect(cfg.maxActiveTasks).toBe(1);
+    expect(cfg.maxDispatchPerDay).toBeLessThanOrEqual(4); // first live run: 1
+    expect(cfg.maxAttemptsPerTask).toBe(3);
     expect(queue.tasks.every((t) => t.risk === 'low')).toBe(true);
   });
 
