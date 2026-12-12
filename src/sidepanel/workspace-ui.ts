@@ -1,10 +1,11 @@
 import { projectKeyOf } from '../core/alert-policy';
 import { openSnapPrompt } from './snapprompt-ui';
+import { deleteImages, getImages, pruneImages } from './snap-store';
 import { STATE_LABEL_KO } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { SessionRecord, Settings } from '../core/types';
 import {
-  addItem, checkTarget, filterCommands, itemsFor, LINK_LABEL, moveItem, recommend, safeUrl,
+  addItem, checkTarget, newItemId, filterCommands, itemsFor, LINK_LABEL, moveItem, recommend, safeUrl,
   type Command, type LinkKind, type ProjectLinks, type QueueItem, type Recommendation,
 } from '../core/workspace';
 
@@ -19,14 +20,22 @@ export interface WorkspaceData {
   settings: Settings;
 }
 
+let savesInFlight = 0;
+let pruned = false;
 let data: WorkspaceData = { sessions: [], queue: [], links: {}, settings: undefined as unknown as Settings };
 
 export async function loadWorkspace(sessions: SessionRecord[], settings: Settings): Promise<WorkspaceData> {
   const r = await chrome.storage.local.get(['queue', 'links']);
-  data = { sessions, settings, queue: (r.queue as QueueItem[] | undefined) ?? [], links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
+  // While a queue save is in flight, memory is newer than what this read returned.
+  const queue = savesInFlight ? data.queue : (r.queue as QueueItem[] | undefined) ?? [];
+  data = { sessions, settings, queue, links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
   renderRecommendations();
   renderQueue();
   renderProjectSelects();
+  if (!pruned && !savesInFlight) {
+    pruned = true; // once per panel start, not on every storage change
+    void pruneImages(new Set(data.queue.filter((x) => x.images).map((x) => x.id))).catch(() => {});
+  }
   onWorkspaceLoaded?.(data);
   return data;
 }
@@ -38,13 +47,32 @@ export function onWorkspace(fn: (d: WorkspaceData) => void) { onWorkspaceLoaded 
 export function workspaceProjects() { return projects(); }
 
 /** Add a draft to the queue from another section; never sends anything to Claude. */
-export async function queueDraft(targetKey: string, text: string): Promise<string | undefined> {
-  const next = addItem(data.queue, targetKey, text, Date.now());
-  await saveQueue(next);
+export async function queueDraft(targetKey: string, text: string, extra?: { id?: string; images?: number }): Promise<string | undefined> {
+  const next = addItem(data.queue, targetKey, text, Date.now(), extra);
+  if (next === data.queue) return undefined;
+  const id = next.at(-1)!.id;
+  try {
+    await saveQueue(next);
+  } finally {
+    renderQueue();
+    renderRecommendations();
+  }
+  return id;
+}
+
+/** Read storage back: true only if the item is durably in the stored queue. */
+export async function queueHas(id: string): Promise<boolean> {
+  const r = await chrome.storage.local.get('queue');
+  return ((r.queue as QueueItem[] | undefined) ?? []).some((x) => x.id === id);
+}
+
+export async function removeQueueItem(id: string): Promise<void> {
+  await saveQueue(data.queue.filter((x) => x.id !== id));
   renderQueue();
   renderRecommendations();
-  return next.at(-1)?.id;
 }
+
+export { newItemId };
 
 /** Projects = sidebar projects + standalone sessions, deduplicated by project key. */
 function projects(): Array<{ key: string; label: string }> {
@@ -114,8 +142,17 @@ function renderRecommendations() {
 // ---------- queue ----------
 
 async function saveQueue(q: QueueItem[]) {
+  const prev = data.queue;
   data.queue = q;
-  await chrome.storage.local.set({ queue: q });
+  savesInFlight++;
+  try {
+    await chrome.storage.local.set({ queue: q });
+  } catch (e) {
+    if (data.queue === q) data.queue = prev; // don't undo a newer edit
+    throw e;
+  } finally {
+    savesInFlight--;
+  }
 }
 
 function renderProjectSelects() {
@@ -149,7 +186,7 @@ function renderQueue() {
     const li = document.createElement('li');
     const meta = document.createElement('div');
     meta.className = 'qmeta';
-    meta.textContent = `→ ${labelOf(item.targetKey)}`;
+    meta.textContent = `→ ${labelOf(item.targetKey)}${item.images ? ` · 이미지 ${item.images}` : ''}`;
     const text = document.createElement('div');
     text.className = 'qt';
     text.textContent = item.text;
@@ -171,6 +208,19 @@ function renderQueue() {
       $('qWarn').textContent = '복사했습니다. Claude 입력창에 붙여넣고 직접 보내세요.';
     })());
     btn('대상 열기', '대상 프로젝트 탭으로 이동', () => void send({ type: 'panel:focus', sessionKey: projectKeyOf(item.targetKey) }));
+    for (let i = 0; i < (item.images ?? 0); i++) {
+      btn(item.images! > 1 ? `이미지 ${i + 1} 복사` : '이미지 복사', 'SnapPrompt 이미지를 클립보드에 복사 (자동 전송하지 않음)', () => void (async () => {
+        $('qWarn').hidden = false;
+        try {
+          const b = (await getImages(item.id))[i];
+          if (!b) throw new Error('missing');
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
+          $('qWarn').textContent = '이미지를 복사했습니다. 대상 Claude 탭에 붙여넣으세요.';
+        } catch {
+          $('qWarn').textContent = '이미지 복사에 실패했습니다.';
+        }
+      })());
+    }
     btn('↑', '위로', () => void saveQueue(moveItem(data.queue, item.id, -1)).then(renderQueue));
     btn('↓', '아래로', () => void saveQueue(moveItem(data.queue, item.id, 1)).then(renderQueue));
     btn('수정', '내용 수정', () => {
@@ -178,7 +228,10 @@ function renderQueue() {
       if (next === null) return;
       void saveQueue(data.queue.map((x) => (x.id === item.id ? { ...x, text: next.trim() || x.text, updatedAt: Date.now() } : x))).then(renderQueue);
     });
-    btn('삭제', '대기열에서 삭제', () => void saveQueue(data.queue.filter((x) => x.id !== item.id)).then(renderQueue));
+    btn('삭제', '대기열에서 삭제', () => void saveQueue(data.queue.filter((x) => x.id !== item.id)).then(() => {
+      renderQueue();
+      if (item.images) void deleteImages(item.id).catch(() => {});
+    }));
     li.append(meta, text, row);
     ul.append(li);
   }

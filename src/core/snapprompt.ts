@@ -30,6 +30,8 @@ export function snapPromptUrl(projectKey: string, target: SnapTarget, returnOrig
 }
 
 export interface SnapResult {
+  /** Sender's message id (SnapPrompt crypto.randomUUID); absent from pre-ACK senders. */
+  id?: string;
   project: string;
   target: SnapTarget;
   markdown: string;
@@ -37,39 +39,76 @@ export interface SnapResult {
   composite?: Blob;
 }
 
+/** Refusal reasons sent back in snapprompt/ack (SnapPrompt REASONS keys + 'storage'). */
+export type RefuseReason = 'origin' | 'format' | 'unknown-project' | 'empty' | 'too-large' | 'storage';
+
 const TARGETS: SnapTarget[] = ['claude', 'chatgpt', 'codex', 'other'];
-const MAX_TEXT = 20_000;
-const MAX_IMAGES = 20;
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+export const LIMITS = { text: 20_000, images: 20, imageBytes: 10 * 1024 * 1024, totalBytes: 50 * 1024 * 1024 };
+const ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+const isPng = (b: unknown): b is Blob => b instanceof Blob && b.type === 'image/png';
 
 /**
  * Accept only `snapprompt/result` v1 from the SnapPrompt origin, for a project token we issued.
- * Returns the matching project key and a sanitised result, or a reason it was refused.
+ * All-or-nothing: anything we would otherwise have to cut or drop (over-long text, too many or
+ * too big images, a non-PNG entry) refuses the whole message, so a success ACK always means
+ * everything the sender showed the user was kept.
  */
 export function acceptResult(
   data: unknown,
   origin: string,
   tokens: Map<string, string>,
-): { ok: true; projectKey: string; result: SnapResult } | { ok: false; reason: string } {
+): { ok: true; projectKey: string; result: SnapResult } | { ok: false; reason: RefuseReason } {
   if (origin !== SNAPPROMPT_ORIGIN) return { ok: false, reason: 'origin' };
   const d = data as Record<string, unknown> | null;
   if (!d || typeof d !== 'object' || d.type !== 'snapprompt/result' || d.version !== 1) return { ok: false, reason: 'format' };
+  if (d.id !== undefined && !(typeof d.id === 'string' && ID_RE.test(d.id))) return { ok: false, reason: 'format' };
   const projectKey = typeof d.project === 'string' ? tokens.get(d.project) : undefined;
   if (!projectKey) return { ok: false, reason: 'unknown-project' };
   if (typeof d.markdown !== 'string' || !d.markdown.trim()) return { ok: false, reason: 'empty' };
+  if (d.markdown.length > LIMITS.text) return { ok: false, reason: 'too-large' };
   const target = TARGETS.includes(d.target as SnapTarget) ? (d.target as SnapTarget) : 'other';
+  if (d.images !== undefined && !Array.isArray(d.images)) return { ok: false, reason: 'format' };
+  const raw = (d.images as unknown[] | undefined) ?? [];
+  if (raw.length > LIMITS.images) return { ok: false, reason: 'too-large' };
   const images: SnapResult['images'] = [];
   let total = 0;
-  const pngOk = (b: unknown): b is Blob =>
-    b instanceof Blob && b.type === 'image/png' && b.size <= MAX_IMAGE_BYTES && total + b.size <= MAX_TOTAL_BYTES;
-  for (const im of Array.isArray(d.images) ? d.images.slice(0, MAX_IMAGES) : []) {
-    const x = im as Record<string, unknown>;
-    if (x && pngOk(x.png)) {
-      total += x.png.size;
-      images.push({ name: String(x.name ?? '').slice(0, 80), png: x.png, width: Number(x.width) || 0, height: Number(x.height) || 0 });
-    }
+  for (const im of raw) {
+    const x = im as Record<string, unknown> | null;
+    if (!x || !isPng(x.png)) return { ok: false, reason: 'format' };
+    if (x.png.size > LIMITS.imageBytes) return { ok: false, reason: 'too-large' };
+    total += x.png.size;
+    images.push({ name: String(x.name ?? '').slice(0, 80), png: x.png, width: Number(x.width) || 0, height: Number(x.height) || 0 });
   }
-  const composite = pngOk(d.composite) ? d.composite : undefined;
-  return { ok: true, projectKey, result: { project: d.project as string, target, markdown: d.markdown.slice(0, MAX_TEXT), images, composite } };
+  let composite: Blob | undefined;
+  if (d.composite !== undefined && d.composite !== null) {
+    if (!isPng(d.composite)) return { ok: false, reason: 'format' };
+    if (d.composite.size > LIMITS.imageBytes) return { ok: false, reason: 'too-large' };
+    total += d.composite.size;
+    composite = d.composite;
+  }
+  if (total > LIMITS.totalBytes) return { ok: false, reason: 'too-large' };
+  return {
+    ok: true, projectKey,
+    result: { id: d.id as string | undefined, project: d.project as string, target, markdown: d.markdown, images, composite },
+  };
+}
+
+export interface Ack { type: 'snapprompt/ack'; version: 1; id: string; ok: boolean; reason?: RefuseReason }
+
+export function makeAck(id: string, r: { ok: true } | { ok: false; reason: RefuseReason }): Ack {
+  return r.ok ? { type: 'snapprompt/ack', version: 1, id, ok: true } : { type: 'snapprompt/ack', version: 1, id, ok: false, reason: r.reason };
+}
+
+/** Message ids already stored successfully, so a retry is acknowledged without queuing twice. */
+export interface AckLedgerEntry { id: string; at: number; queueId: string }
+export const LEDGER_MAX = 200;
+export const LEDGER_TTL_MS = 7 * 24 * 3600_000;
+
+export function ledgerFind(ledger: AckLedgerEntry[], id: string, now: number): AckLedgerEntry | undefined {
+  return ledger.find((e) => e.id === id && now - e.at < LEDGER_TTL_MS);
+}
+
+export function ledgerAdd(ledger: AckLedgerEntry[], entry: AckLedgerEntry, now: number): AckLedgerEntry[] {
+  return [...ledger.filter((e) => e.id !== entry.id && now - e.at < LEDGER_TTL_MS), entry].slice(-LEDGER_MAX);
 }

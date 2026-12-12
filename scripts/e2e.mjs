@@ -461,19 +461,97 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await stranger.goto('https://oyueo-mm.github.io/SnapPrompt/');
   await stranger.evaluate((x) => { try { window.opener?.postMessage(x, '*'); } catch {} }, { type: 'snapprompt/result', version: 1, project: u.searchParams.get('project'), target: 'claude', markdown: 'stranger' });
   await stranger.close();
-  await sp.evaluate(async (ret) => {
-    const c = document.createElement('canvas'); c.width = 2; c.height = 2;
-    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
-    const q = new URLSearchParams(location.search);
-    window.opener.postMessage({ type: 'snapprompt/result', version: 1, project: q.get('project'), target: 'claude', markdown: '1. 버튼 색을 바꿔 주세요', images: [{ name: 'shot', png, width: 2, height: 2 }] }, ret);
-  }, u.searchParams.get('return'));
-  await waitFor('queued', async () => ((await sw.evaluate(() => chrome.storage.local.get('queue'))).queue ?? []).length === 1);
-  const q = (await sw.evaluate(() => chrome.storage.local.get('queue'))).queue;
+  const ret = u.searchParams.get('return');
+  const getQueue = async () => (await sw.evaluate(() => chrome.storage.local.get('queue'))).queue ?? [];
+  await sp.evaluate(() => {
+    window.__acks = [];
+    window.addEventListener('message', (e) => { if (e.source === window.opener) window.__acks.push({ origin: e.origin, data: e.data }); });
+    window.__send = async (ret, extra, nImages = 1) => {
+      const c = document.createElement('canvas'); c.width = 2; c.height = 2;
+      const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const q = new URLSearchParams(location.search);
+      const images = Array.from({ length: nImages }, (_, i) => ({ name: `snapprompt-${i + 1}.png`, png, width: 2, height: 2 }));
+      window.opener.postMessage({ type: 'snapprompt/result', version: 1, project: q.get('project'), target: 'claude', markdown: '1. 버튼 색을 바꿔 주세요', images, ...extra }, ret);
+    };
+  });
+  const acksFor = async (id) => (await sp.evaluate(() => window.__acks)).filter((a) => a.data?.id === id);
+  // v0.7.0-compatible sender (no id): still queued, no ACK expected.
+  await sp.evaluate((ret) => window.__send(ret, {}), ret);
+  await waitFor('queued (no id)', async () => (await getQueue()).length === 1);
+  let q = await getQueue();
   assert.equal(q[0].targetKey, PK);
   assert.equal(q[0].text, '1. 버튼 색을 바꿔 주세요');
-  await panel.waitForSelector('#snapBox:not([hidden]) #snapImages button');
-  await sp.close(); await panel.close();
-  await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
+  assert.equal(q[0].images, 1, 'image stored with the queue item');
+  // v1 with id: ACK only after the queue item is durably stored.
+  const id1 = 'aaaaaaaa-1111-4111-8111-111111111111';
+  await sp.evaluate(([ret, id]) => window.__send(ret, { id }), [ret, id1]);
+  await waitFor('ack ok', async () => (await acksFor(id1)).length === 1);
+  const [a1] = await acksFor(id1);
+  assert.deepEqual(a1.data, { type: 'snapprompt/ack', version: 1, id: id1, ok: true });
+  assert.equal(a1.origin, `chrome-extension://${new URL(sw.url()).host}`);
+  assert.equal((await getQueue()).length, 2, 'stored before the ACK');
+  // Safe retry: same id twice (one racing) -> acknowledged, queued once.
+  await sp.evaluate(([ret, id]) => Promise.all([window.__send(ret, { id }), window.__send(ret, { id })]), [ret, id1]);
+  await waitFor('dup acks', async () => (await acksFor(id1)).length === 3);
+  assert.ok((await acksFor(id1)).every((a) => a.data.ok === true));
+  assert.equal((await getQueue()).length, 2, 'duplicate id not queued again');
+  // Two different ids at once: both stored, both remembered, retries of both add nothing.
+  const idA = 'dddddddd-4444-4444-8444-444444444444', idB = 'eeeeeeee-5555-4555-8555-555555555555';
+  await sp.evaluate(([ret, a, b]) => Promise.all([window.__send(ret, { id: a }), window.__send(ret, { id: b })]), [ret, idA, idB]);
+  await waitFor('acks A/B', async () => (await acksFor(idA)).length === 1 && (await acksFor(idB)).length === 1);
+  assert.equal((await getQueue()).length, 4);
+  const ledger = (await sw.evaluate(() => chrome.storage.local.get('snapAckLedger'))).snapAckLedger.map((e) => e.id);
+  assert.ok(ledger.includes(idA) && ledger.includes(idB), 'no lost ledger write');
+  await sp.evaluate(([ret, a, b]) => Promise.all([window.__send(ret, { id: a }), window.__send(ret, { id: b })]), [ret, idA, idB]);
+  await waitFor('retry acks A/B', async () => (await acksFor(idA)).length === 2 && (await acksFor(idB)).length === 2);
+  assert.equal((await getQueue()).length, 4, 'retries not queued again');
+  // Partial content is refused as a whole, with the reason.
+  const id2 = 'bbbbbbbb-2222-4222-8222-222222222222';
+  await sp.evaluate(([ret, id]) => window.__send(ret, { id }, 21), [ret, id2]);
+  await waitFor('ack refused', async () => (await acksFor(id2)).length === 1);
+  assert.deepEqual((await acksFor(id2))[0].data, { type: 'snapprompt/ack', version: 1, id: id2, ok: false, reason: 'too-large' });
+  const id3 = 'cccccccc-3333-4333-8333-333333333333';
+  await sp.evaluate(([ret, id]) => window.__send(ret, { id, images: [{ name: 'x', png: new Blob(['<svg/>'], { type: 'image/svg+xml' }) }] }, 0), [ret, id3]);
+  await waitFor('ack format', async () => (await acksFor(id3)).length === 1);
+  assert.equal((await acksFor(id3))[0].data.reason, 'format');
+  assert.equal((await getQueue()).length, 4, 'refused results are not queued');
+  // Orphan cleanup never touches a fresh write (a receive in progress), only old leftovers.
+  await panel.evaluate(() => new Promise((res) => {
+    const r = indexedDB.open('agentdock-snap');
+    r.onsuccess = () => {
+      const t = r.result.transaction('images', 'readwrite');
+      t.objectStore('images').put({ blobs: [], at: 0 }, 'orphan-old');
+      t.objectStore('images').put({ blobs: [], at: Date.now() }, 'orphan-new');
+      t.oncomplete = () => { r.result.close(); res(); };
+    };
+  }));
+  // Images survive closing the panel: a fresh panel offers the copy button from the stored item.
+  await panel.close();
+  const panel2 = await ctx.newPage();
+  await panel2.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel2.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
+  await panel2.waitForSelector('#queue li button:has-text("이미지 복사")');
+  const blobs = await panel2.evaluate(async (id) => new Promise((res) => {
+    const r = indexedDB.open('agentdock-snap');
+    r.onsuccess = () => { const g = r.result.transaction('images').objectStore('images').get(id); g.onsuccess = () => res(g.result?.blobs?.length ?? 0); };
+  }), q[0].id);
+  assert.equal(blobs, 1);
+  await waitFor('pruned', async () => {
+    const keys = await panel2.evaluate(() => new Promise((res) => {
+      const r = indexedDB.open('agentdock-snap');
+      r.onsuccess = () => { const g = r.result.transaction('images').objectStore('images').getAllKeys(); g.onsuccess = () => { res(g.result); r.result.close(); }; };
+    }));
+    return !keys.includes('orphan-old') && keys.includes('orphan-new') && keys.includes(q[0].id);
+  });
+  // Deleting the item deletes its images.
+  await panel2.locator('#queue li').first().locator('button', { hasText: '삭제' }).click();
+  await waitFor('deleted', async () => (await getQueue()).length === 3);
+  await sp.close(); await panel2.close();
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [], snapAckLedger: [] }));
+  const cleanup = await ctx.newPage();
+  await cleanup.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await cleanup.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('agentdock-snap'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
+  await cleanup.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
