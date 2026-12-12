@@ -6,3 +6,5 @@
 - npm 10 + vitest/jsdom 최신 peer 조합에서 `edgesOut` 오류 → 버전을 명시하면 해결.
 - 가상 페이지 fixture는 `<meta charset="utf-8">`와 `charset=utf-8` 응답 헤더가 없으면 한국어가 깨져 규칙이 실패한다.
 - Claude in Chrome은 claude.ai에서 JS 실행이 막힌다(자동 모드). 접근성 트리(find/read_page)로 라벨 확인이 충분하다.
+- 독립 검증에서 찾은 문제: 스레드 화면 키와 사이드바 프로젝트 키가 같은 사건을 두 번 알림 → 프로젝트 단위 알림 그룹으로 90초 내 중복 제거. `unknown`(새로고침·동결)을 해결로 취급하면 승인 재알림이 끊긴다.
+- "실행 중"·중지 버튼은 단계 사이에 잠깐 사라질 수 있다 → 완료는 3초 유지 확인 후 판정(설정 `completionConfirmMs`).

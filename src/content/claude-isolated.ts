@@ -11,11 +11,13 @@ let sidebarEntries: SidebarEntry[] = [];
 let lastMatches: Record<string, boolean> = {};
 let pageNotificationsSeen = 0;
 let minWorkingMs = DEFAULT_SETTINGS.minWorkingMsForCompletion;
+let confirmMs = DEFAULT_SETTINGS.completionConfirmMs;
 let alive = true;
 
 chrome.storage.local.get('settings').then((r) => {
-  const s = r.settings as { minWorkingMsForCompletion?: number } | undefined;
+  const s = r.settings as { minWorkingMsForCompletion?: number; completionConfirmMs?: number } | undefined;
   if (s?.minWorkingMsForCompletion !== undefined) minWorkingMs = s.minWorkingMsForCompletion;
+  if (s?.completionConfirmMs !== undefined) confirmMs = s.completionConfirmMs;
 }).catch(() => {});
 
 function send(msg: ContentMessage) {
@@ -77,14 +79,20 @@ function evaluate() {
   const now = Date.now();
   if (pageDetectorApplies()) {
     lastMatches = evaluateRules(document);
-    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, now });
+    const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now });
     if (obs) emit(obs);
   }
   sidebarEntries = parseSidebar(document, location.origin);
-  for (const c of sidebar.diff(sidebarEntries)) {
+  for (const c of sidebar.diff(sidebarEntries, now, confirmMs)) {
     send({ type: 'observation', url: c.url, title: c.name, remote: true, obs: { state: c.state, source: 'dom-rule', confidence: 'medium', evidence: c.evidence, at: now } });
   }
+  // A completion awaiting confirmation needs one more look even if the DOM stays quiet.
+  // (Timers can be throttled in hidden tabs; the heartbeat re-evaluates as a backstop.)
+  if ((tracker.pending || sidebar.pending) && confirmTimer === null) {
+    confirmTimer = setTimeout(() => { confirmTimer = null; evaluate(); }, confirmMs + 50);
+  }
 }
+let confirmTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Evaluate directly inside the MutationObserver callback. Timers in background
@@ -113,7 +121,7 @@ window.addEventListener('message', (ev) => {
 // Heartbeat lets the service worker tell "page alive but quiet" from "page gone".
 // SPA navigation is also caught on every DOM mutation via checkNavigation().
 setInterval(() => {
-  checkNavigation();
+  evaluate();
   heartbeat();
 }, 15000);
 

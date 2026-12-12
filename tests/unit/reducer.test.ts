@@ -1,4 +1,4 @@
-import { applyObservation, cleanTitle } from '../../src/core/reducer';
+import { alertGroup, applyObservation, cleanTitle } from '../../src/core/reducer';
 import { DEFAULT_SETTINGS, type Observation, type SessionRecord } from '../../src/core/types';
 
 const meta = { sessionKey: 'k', url: 'https://claude.ai/code/session_k', title: 'Fix bug - Claude' };
@@ -47,6 +47,14 @@ describe('applyObservation', () => {
   });
   it('idle after completed keeps completed', () => {
     expect(run(['working', 'completed', 'idle']).sess.state).toBe('completed');
+  });
+  it('idle after completed keeps the dedupe marker (no duplicate from a late tab)', () => {
+    expect(run(['working', 'completed', 'idle', 'completed']).alerts).toEqual(['completed']);
+  });
+  it('thread page and its project sidebar entry share an alert group', () => {
+    expect(alertGroup('claude-code-web:/code/project/chan_X?thread=T', 'needs_approval')).toBe(alertGroup('claude-code-web:/code/project/chan_X', 'needs_input'));
+    expect(alertGroup('claude-code-web:/code/project/chan_X', 'completed')).not.toBe(alertGroup('claude-code-web:/code/project/chan_X', 'needs_input'));
+    expect(alertGroup('claude-code-web:session_A', 'completed')).not.toBe(alertGroup('claude-code-web:session_B', 'completed'));
   });
   it('cleans titles', () => {
     expect(cleanTitle('Fix bug - Claude')).toBe('Fix bug');

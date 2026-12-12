@@ -49,6 +49,8 @@ export function deriveState(matches: Record<string, boolean>, rules: DomRule[] =
 
 export interface TransitionOptions {
   minWorkingMs: number;
+  /** working -> idle must hold this long before it counts as completed (guards step-to-step flicker). */
+  confirmMs?: number;
   now: number;
 }
 
@@ -60,6 +62,13 @@ export interface TransitionOptions {
 export class DomStateTracker {
   private current: SessionState = 'unknown';
   private workingSince: number | null = null;
+  /** Set while a working -> idle transition waits for confirmation. */
+  private idleSince: number | null = null;
+
+  /** True while a completion is pending confirmation; the caller should re-evaluate after confirmMs. */
+  get pending(): boolean {
+    return this.idleSince !== null;
+  }
 
   update(derived: { state: SessionState; ruleId: string }, opts: TransitionOptions): Observation | null {
     const prev = this.current;
@@ -67,9 +76,14 @@ export class DomStateTracker {
     let evidence = derived.ruleId;
     let confidence: Observation['confidence'] = 'medium';
 
+    if (next !== 'idle') this.idleSince = null;
     if (next === 'idle' && prev === 'working') {
       const workedFor = this.workingSince === null ? 0 : opts.now - this.workingSince;
+      const confirmMs = opts.confirmMs ?? 0;
       if (workedFor >= opts.minWorkingMs) {
+        this.idleSince ??= opts.now;
+        if (opts.now - this.idleSince < confirmMs) return null; // wait: may be a pause between steps
+        this.idleSince = null;
         next = 'completed';
         evidence = 'working-ended';
       } else {

@@ -19,7 +19,7 @@ jobs:
       - run: npm run check:permissions
       - name: Install Chrome for Testing (branded Chrome no longer allows --load-extension)
         id: chrome
-        run: echo "path=$(npx -y @puppeteer/browsers install chrome@stable --path $RUNNER_TEMP/cft | tail -1 | cut -d' ' -f2-)" >> "$GITHUB_OUTPUT"
+        run: echo "path=$(npx -y @puppeteer/browsers@3.3.2 install chrome@stable --path $RUNNER_TEMP/cft | tail -1 | cut -d' ' -f2-)" >> "$GITHUB_OUTPUT"
       - name: E2E (synthetic page, no real claude.ai traffic)
         run: npm run test:e2e
         env: { CHROME_PATH: '${{ steps.chrome.outputs.path }}' }

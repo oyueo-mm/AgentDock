@@ -41,7 +41,7 @@ async function step(name, fn) {
 }
 
 // Speed up: completion threshold 1s.
-await sw.evaluate(() => chrome.storage.local.set({ settings: { minWorkingMsForCompletion: 1000 } }));
+await sw.evaluate(() => chrome.storage.local.set({ settings: { minWorkingMsForCompletion: 1000, completionConfirmMs: 300 } }));
 
 const page = await ctx.newPage();
 await page.goto('https://claude.ai/code/session_e2e1');

@@ -108,7 +108,7 @@ async function load() {
   $('usage').hidden = !usage;
   if (usage) $('usage').textContent = `${usage.label} (${ago(usage.at)} 확인)`;
   $('diag').textContent = JSON.stringify(
-    { version: chrome.runtime.getManifest().version, ua: navigator.userAgent, tabs: Object.values(lastDiag).map(({ url: _u, ...d }) => d), sessions: Object.values(r.state.sessions).map(({ label: _l, url: _u, ...rest }) => rest) },
+    { version: chrome.runtime.getManifest().version, ua: navigator.userAgent, tabs: Object.values(lastDiag).map(({ url: _u, ...d }) => d), sessions: Object.values(r.state.sessions).map(({ label: _l, url: _u, sessionKey, tabId: _t, windowId: _w, ...rest }, i) => ({ id: `s${i + 1}`, kind: sessionKey.includes('/project/') ? (sessionKey.includes('?thread=') ? 'thread' : 'project') : 'session', ...rest })) },
     null,
     1,
   );

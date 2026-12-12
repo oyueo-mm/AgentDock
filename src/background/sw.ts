@@ -1,4 +1,4 @@
-import { applyObservation, cleanTitle, isNotifyState, STATE_LABEL_KO, type NotifyState } from '../core/reducer';
+import { alertGroup, applyObservation, cleanTitle, type NotifyState } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings } from '../core/types';
 import { soundFor } from '../offscreen/tones';
@@ -19,10 +19,22 @@ const TITLE: Record<NotifyState, string> = {
   limit_reached: '한도 도달',
 };
 
-function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord {
+/**
+ * A thread page (…/project/chan_X?thread=T) and the sidebar entry for its project
+ * (…/project/chan_X) describe the same event from two keys. Collapse alerts of the
+ * same kind for one project within a short window. Trade-off: two different threads
+ * of one project finishing within the window produce one alert (the panel still
+ * shows both states).
+ */
+const CROSS_KEY_WINDOW_MS = 90_000;
+
+function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord | null {
+  const group = alertGroup(session.sessionKey, state);
+  const last = s.lastAlertAt[group] ?? 0;
+  s.lastAlertAt[group] = now;
+  if (now - last < CROSS_KEY_WINDOW_MS) return null;
   const alert: AlertRecord = { id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now, label: session.label, read: false, renotifyCount: 0 };
   s.alerts.push(alert);
-  s.lastAlertAt[session.sessionKey] = now;
   void showSystemAlert(alert, settings, false);
   return alert;
 }
@@ -68,7 +80,8 @@ async function handleObservation(obs: Observation, url: string, title: string, t
     s.lastNotified[sessionKey] = res.lastNotified;
     s.heartbeats[sessionKey] = obs.at;
     if (res.alert) raiseAlert(s, settings, res.session, res.alert, obs.at);
-    if (res.changed && !isNotifyState(res.session.state)) resolveAlerts(s, sessionKey);
+    // Only real progress resolves an attention alert; unknown (reload, freeze) is not a resolution.
+    if (res.changed && (res.session.state === 'working' || res.session.state === 'idle' || res.session.state === 'disconnected')) resolveAlerts(s, sessionKey);
     await refreshBadge(s);
   });
 }
@@ -242,7 +255,8 @@ chrome.alarms.onAlarm.addListener((a) => {
       for (const al of s.alerts) {
         const sess = s.sessions[al.sessionKey];
         if (al.read || al.state === 'completed' || al.renotifyCount >= MAX_RENOTIFY) continue;
-        if (!sess || sess.state !== al.state) { al.renotifyCount = MAX_RENOTIFY; continue; } // resolved or unknown
+        if (sess?.state === 'unknown') continue; // can't tell yet: keep the reminder alive
+        if (!sess || sess.state !== al.state) { al.renotifyCount = MAX_RENOTIFY; continue; } // resolved
         const last = al.at + (al.renotifyCount + 1) * settings.renotifyMinutes * 60_000;
         if (now >= last) {
           al.renotifyCount++;

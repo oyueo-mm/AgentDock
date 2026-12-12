@@ -20,12 +20,16 @@
   const Orig = window.Notification;
   if (typeof Orig === 'function') {
     const Wrapped = function (this: unknown, title: string, options?: NotificationOptions) {
+      // Preserve native semantics: calling without `new` throws like the original.
+      if (!new.target) return (Orig as unknown as (t: string, o?: NotificationOptions) => Notification)(title, options);
+      const n = new Orig(title, options); // if this throws, nothing is forwarded
       try { forward(title, options); } catch { /* never break the page */ }
-      return new Orig(title, options);
+      return n;
     } as unknown as typeof Notification;
     Object.setPrototypeOf(Wrapped, Orig);
     Wrapped.prototype = Orig.prototype;
     Object.defineProperty(Wrapped, 'permission', { get: () => Orig.permission });
+    if ('maxActions' in Orig) Object.defineProperty(Wrapped, 'maxActions', { get: () => (Orig as unknown as { maxActions: number }).maxActions });
     (Wrapped as unknown as { requestPermission: typeof Notification.requestPermission }).requestPermission = Orig.requestPermission.bind(Orig);
     window.Notification = Wrapped;
   }

@@ -55,6 +55,17 @@ describe('DomStateTracker', () => {
     t.update(W, { minWorkingMs: 3000, now: 1100 });
     expect(t.update(I, { minWorkingMs: 3000, now: 4000 })?.state).toBe('completed');
   });
+  it('completion waits for confirmMs; a pause between steps is not a completion', () => {
+    const t = new DomStateTracker();
+    const o = (now: number) => ({ minWorkingMs: 0, confirmMs: 3000, now });
+    t.update(W, o(0));
+    expect(t.update(I, o(5000))).toBeNull(); // idle seen, pending
+    expect(t.pending).toBe(true);
+    expect(t.update(W, o(6000))).toBeNull(); // work resumed: still working, nothing emitted
+    expect(t.pending).toBe(false);
+    expect(t.update(I, o(9000))).toBeNull();
+    expect(t.update(I, o(12500))?.state).toBe('completed');
+  });
   it('completed is sticky while idle', () => {
     const t = new DomStateTracker();
     t.update(W, { minWorkingMs: 0, now: 0 });

@@ -71,6 +71,8 @@ export interface Settings {
   doNotDisturb: boolean;
   /** Ignore completions that follow very short working periods (ms). */
   minWorkingMsForCompletion: number;
+  /** Idle must persist this long after work before it counts as completed (ms). */
+  completionConfirmMs: number;
   notifyOn: Record<'completed' | 'needs_approval' | 'needs_input' | 'error' | 'limit_reached', boolean>;
 }
 
@@ -81,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   renotifyMinutes: 3,
   doNotDisturb: false,
   minWorkingMsForCompletion: 3000,
+  completionConfirmMs: 3000,
   notifyOn: { completed: true, needs_approval: true, needs_input: true, error: true, limit_reached: true },
 };
 

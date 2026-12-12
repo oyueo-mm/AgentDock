@@ -54,13 +54,14 @@ export function applyObservation(
     lastSeenAt: Math.max(base.lastSeenAt, obs.at),
   };
 
+  // "completed" stays until new work starts; an idle page after completion is the same thing,
+  // and must not clear the dedupe marker (a late "completed" from another tab would re-alert).
+  if (obs.state === 'idle' && session.state === 'completed') {
+    return { session, changed: false, alert: null, lastNotified };
+  }
+
   let notified = lastNotified;
   if (RESETS_NOTIFIED.includes(obs.state)) notified = null;
-
-  // "completed" stays until new work starts; an idle page after completion is the same thing.
-  if (obs.state === 'idle' && session.state === 'completed') {
-    return { session, changed: false, alert: null, lastNotified: notified };
-  }
 
   const changed = session.state !== obs.state;
   if (changed) {
@@ -102,3 +103,10 @@ export const STATE_LABEL_KO: Record<SessionState, string> = {
   disconnected: '연결 끊김',
   unknown: '확인 불가',
 };
+
+/** Alerts in the same group describe the same event (thread page vs its project's sidebar entry). */
+export function alertGroup(sessionKey: string, state: NotifyState): string {
+  const project = sessionKey.replace(/\?thread=.*$/, '');
+  const kind = state === 'completed' ? 'completed' : state === 'error' || state === 'limit_reached' ? 'problem' : 'attention';
+  return `${project}|${kind}`;
+}

@@ -41,6 +41,14 @@ describe('SidebarTracker', () => {
     expect(t.diff(entry('idle')).map((c) => c.state)).toEqual(['completed']);
     expect(t.diff(entry('idle'))).toEqual([]);
   });
+  it('running blinking off briefly is not a completion', () => {
+    const t = new SidebarTracker();
+    t.diff(entry('working'), 0, 3000);
+    expect(t.diff(entry('idle'), 1000, 3000)).toEqual([]);
+    expect(t.diff(entry('working'), 1500, 3000)).toEqual([]);
+    expect(t.diff(entry('idle'), 2000, 3000)).toEqual([]);
+    expect(t.diff(entry('idle'), 5100, 3000).map((c) => c.state)).toEqual(['completed']);
+  });
   it('waiting -> idle is not a completion', () => {
     const t = new SidebarTracker();
     t.diff(entry('needs_input'));

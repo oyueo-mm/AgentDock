@@ -68,14 +68,28 @@ export function parseUsage(doc: Document): string | null {
  */
 export class SidebarTracker {
   private seen = new Map<string, SessionState>();
+  private idleSince = new Map<string, number>();
 
-  diff(entries: SidebarEntry[]): Array<SidebarEntry & { state: SessionState }> {
+  /** True while some running -> idle change waits for confirmation. */
+  get pending(): boolean {
+    return this.idleSince.size > 0;
+  }
+
+  diff(entries: SidebarEntry[], now = Date.now(), confirmMs = 0): Array<SidebarEntry & { state: SessionState }> {
     const changes: Array<SidebarEntry & { state: SessionState }> = [];
     for (const e of entries) {
       const prev = this.seen.get(e.url);
       let state = e.state;
       let evidence = e.evidence;
-      if (prev === 'working' && state === 'idle') { state = 'completed'; evidence = 'sidebar:running-ended'; }
+      if (state !== 'idle') this.idleSince.delete(e.url);
+      if (prev === 'working' && state === 'idle') {
+        const since = this.idleSince.get(e.url) ?? now;
+        this.idleSince.set(e.url, since);
+        if (now - since < confirmMs) continue; // "실행 중" can blink off between steps
+        this.idleSince.delete(e.url);
+        state = 'completed';
+        evidence = 'sidebar:running-ended';
+      }
       if (prev === 'completed' && state === 'idle') continue;
       if (prev === state) continue;
       this.seen.set(e.url, state);
