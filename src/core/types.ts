@@ -68,6 +68,8 @@ export interface AlertRecord {
   targetUrl?: string;
   /** Recorded without a system notification because the user was already looking at it. */
   suppressed?: 'viewing';
+  /** The user reported this alert as wrong (kept locally, never sent). */
+  feedback?: { kind: string; at: number };
 }
 
 export interface UsageSnapshot {
