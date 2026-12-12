@@ -28,6 +28,8 @@ await ctx.route('https://api.github.com/**', (r) => {
   ]) });
 });
 await ctx.grantPermissions(['notifications'], { origin: 'https://claude.ai' });
+// Fake SnapPrompt (static web app) — the real one is never contacted in tests.
+await ctx.route('https://oyueo-mm.github.io/**', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>fake SnapPrompt</title><p>fake</p>' }));
 
 let [sw] = ctx.serviceWorkers();
 sw ??= await ctx.waitForEvent('serviceworker');
@@ -435,6 +437,43 @@ await step('wrong-alert report: marks the alert and copies grounds without names
   const bad = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:report', feedback: 'bogus' }));
   assert.equal(bad.ok, false, 'unknown feedback kind rejected');
   await panel.close();
+});
+await step('SnapPrompt: opens with an opaque project token, result lands in that project queue', async () => {
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForSelector('li');
+  await panel.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
+  const opened = ctx.waitForEvent('page', { timeout: 10_000 }).catch(() => null);
+  // the project row of Fake Project A (active or quiet list)
+  await panel.locator('li', { hasText: 'Fake Project A' }).locator('button', { hasText: 'SnapPrompt' }).first().click({ timeout: 5000 });
+  const sp = await opened;
+  assert.ok(sp, 'SnapPrompt window opened');
+  // Windows opened by the extension skip Playwright routing on their first load; reload through the route.
+  await sp.goto(sp.url());
+  const u = new URL(sp.url());
+  assert.equal(u.origin, 'https://oyueo-mm.github.io');
+  assert.match(u.searchParams.get('project'), /^p-[a-z0-9]{8}$/);
+  assert.ok(!sp.url().includes('chan_'), 'no claude.ai id in the URL');
+  assert.equal(u.searchParams.get('return'), `chrome-extension://${new URL(sw.url()).host}`);
+  // A page we did not open is ignored even with the right format.
+  const stranger = await ctx.newPage();
+  await stranger.goto('https://oyueo-mm.github.io/SnapPrompt/');
+  await stranger.evaluate((x) => { try { window.opener?.postMessage(x, '*'); } catch {} }, { type: 'snapprompt/result', version: 1, project: u.searchParams.get('project'), target: 'claude', markdown: 'stranger' });
+  await stranger.close();
+  await sp.evaluate(async (ret) => {
+    const c = document.createElement('canvas'); c.width = 2; c.height = 2;
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const q = new URLSearchParams(location.search);
+    window.opener.postMessage({ type: 'snapprompt/result', version: 1, project: q.get('project'), target: 'claude', markdown: '1. 버튼 색을 바꿔 주세요', images: [{ name: 'shot', png, width: 2, height: 2 }] }, ret);
+  }, u.searchParams.get('return'));
+  await waitFor('queued', async () => ((await sw.evaluate(() => chrome.storage.local.get('queue'))).queue ?? []).length === 1);
+  const q = (await sw.evaluate(() => chrome.storage.local.get('queue'))).queue;
+  assert.equal(q[0].targetKey, PK);
+  assert.equal(q[0].text, '1. 버튼 색을 바꿔 주세요');
+  await panel.waitForSelector('#snapBox:not([hidden]) #snapImages button');
+  await sp.close(); await panel.close();
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));

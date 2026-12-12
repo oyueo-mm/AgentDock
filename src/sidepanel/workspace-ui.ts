@@ -1,4 +1,5 @@
 import { projectKeyOf } from '../core/alert-policy';
+import { openSnapPrompt } from './snapprompt-ui';
 import { STATE_LABEL_KO } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { SessionRecord, Settings } from '../core/types';
@@ -37,10 +38,12 @@ export function onWorkspace(fn: (d: WorkspaceData) => void) { onWorkspaceLoaded 
 export function workspaceProjects() { return projects(); }
 
 /** Add a draft to the queue from another section; never sends anything to Claude. */
-export async function queueDraft(targetKey: string, text: string) {
-  await saveQueue(addItem(data.queue, targetKey, text, Date.now()));
+export async function queueDraft(targetKey: string, text: string): Promise<string | undefined> {
+  const next = addItem(data.queue, targetKey, text, Date.now());
+  await saveQueue(next);
   renderQueue();
   renderRecommendations();
+  return next.at(-1)?.id;
 }
 
 /** Projects = sidebar projects + standalone sessions, deduplicated by project key. */
@@ -61,9 +64,15 @@ function labelOf(key: string): string {
 
 export function linkButtons(sessionKey: string): HTMLElement | null {
   const l = data.links[projectKeyOf(sessionKey)];
-  if (!l) return null;
   const wrap = document.createElement('div');
   wrap.className = 'links';
+  const sp = document.createElement('button');
+  sp.className = 'ghost';
+  sp.textContent = 'SnapPrompt';
+  sp.title = '이 프로젝트용으로 SnapPrompt 열기 (결과를 보내면 이 프로젝트 대기열에 추가)';
+  sp.onclick = (e) => { e.stopPropagation(); openSnapPrompt(projectKeyOf(sessionKey)); };
+  wrap.append(sp);
+  if (!l) return wrap;
   for (const k of KINDS) {
     const url = l[k];
     if (!url) continue;
@@ -213,6 +222,7 @@ function buildCommands(extra: Command[]): Command[] {
       const url = l?.[k];
       if (url) cmds.push({ id: `${k}:${p.key}`, title: `${LINK_LABEL[k]} 열기 · ${p.label}`, run: () => void send({ type: 'panel:open-link', url }) });
     }
+    cmds.push({ id: `snap:${p.key}`, title: `SnapPrompt 열기 · ${p.label}`, run: () => openSnapPrompt(p.key) });
   }
   const top = recommend(data.sessions, data.queue, Date.now(), 1)[0];
   if (top) cmds.unshift({ id: 'next', title: `다음 확인할 작업 · ${top.label}`, hint: WHY[top.why], run: () => void send({ type: 'panel:focus', sessionKey: top.sessionKey }) });
