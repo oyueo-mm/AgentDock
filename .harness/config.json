@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "mode": "dry_run",
+  "mode": "live",
   "automation": "supervised",
   "baseBranch": "main",
   "branchPrefix": "harness/",

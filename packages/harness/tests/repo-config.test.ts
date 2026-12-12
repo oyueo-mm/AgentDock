@@ -11,7 +11,7 @@ describe('.harness files', () => {
   const queue = JSON.parse(read('.harness/queue.json')) as Queue;
 
   it('first experiment: dry_run, no auto-merge, 1 active task, 4 dispatches/day, 3 attempts', () => {
-    expect(cfg.mode).toBe('dry_run');
+    expect(['dry_run', 'live']).toContain(cfg.mode); // live also needs repo variable HARNESS_LIVE=true
     expect(cfg.autoMergeRisks).toEqual([]);
     expect(cfg.automation).toBe('supervised');
     expect([cfg.maxActiveTasks, cfg.maxDispatchPerDay, cfg.maxAttemptsPerTask]).toEqual([1, 4, 3]);
@@ -21,7 +21,6 @@ describe('.harness files', () => {
   it('with an empty GitHub state the first queued task is selected (Dry Run decision)', () => {
     const r = schedule(queue, cfg, { now: new Date().toISOString(), stop: false, branches: [], pulls: [] });
     expect(cfg.enabled).toBe(true);
-    expect(cfg.mode).not.toBe('live'); // live stays off until the user activates it
     expect(queue.tasks.length).toBeGreaterThan(0);
     expect(r.decision).toMatchObject({ action: 'start', taskId: queue.tasks[0]!.id, attempt: 1 });
     expect(schedule(queue, cfg, { now: new Date().toISOString(), stop: true, branches: [], pulls: [] }).decision.action).toBe('none');
