@@ -1,0 +1,31 @@
+{
+  "schema": "ideadock-migration-v2",
+  "id": "fixture",
+  "sources": [
+    {
+      "id": "json:fixture-user",
+      "label": "가상 백업",
+      "folders": [{ "id": "f1", "name": "가상 폴더" }],
+      "ideas": [
+        {
+          "id": "i1", "user_id": "fixture-user", "title": "가상 앱 개선",
+          "content": "본문은 가져오지 않음", "plain_text": "본문", "tags": ["x"],
+          "links": [{ "type": "github", "label": "repo", "url": "https://github.com/Example/Fake-App/tree/main" }],
+          "improvements": [
+            { "id": "m1", "text": "로그인 화면 문구 정리", "is_done": false },
+            { "id": "m2", "text": "이미 끝난 개선", "is_done": true }
+          ],
+          "images": [], "is_completed": false, "is_pinned": false, "deleted_at": null, "folder_id": "f1", "version": 1
+        },
+        {
+          "id": "i2", "user_id": "fixture-user", "title": "링크 없는 아이디어", "links": [],
+          "improvements": [{ "id": "m3", "text": "조사하기", "is_done": false }],
+          "is_completed": false, "deleted_at": null
+        },
+        { "id": "i3", "user_id": "fixture-user", "title": "완료된 아이디어", "links": [], "improvements": [], "is_completed": true, "deleted_at": null },
+        { "id": "i4", "user_id": "fixture-user", "title": "휴지통", "links": [], "improvements": [], "is_completed": false, "deleted_at": "2026-01-01T00:00:00Z" }
+      ]
+    }
+  ],
+  "images": [{ "path": "x.png", "data": "AAAA", "sha256": "00" }]
+}

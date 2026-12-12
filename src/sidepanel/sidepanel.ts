@@ -2,6 +2,7 @@ import { STATE_LABEL_KO } from '../core/reducer';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
 import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
+import { initIdeaDockUi } from './ideadock-ui';
 import { initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
@@ -172,6 +173,7 @@ function renderUpdate(u: UpdateView | undefined) {
 
 let renderedSettings = false;
 async function init() {
+  await initIdeaDockUi();
   await load();
   if (!renderedSettings) { renderSettings(); renderedSettings = true; }
   document.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => void saveSettings()));
@@ -191,6 +193,7 @@ async function init() {
     { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },
     { id: 'queue', title: '지시문 대기열 열기', run: () => { ($('queueBox') as HTMLDetailsElement).open = true; $('qText').focus(); } },
     { id: 'links', title: '프로젝트 링크 설정', run: () => { ($('linksBox') as HTMLDetailsElement).open = true; } },
+    { id: 'ideadock', title: 'IdeaDock 아이디어 가져오기', run: () => { ($('ideaBox') as HTMLDetailsElement).open = true; } },
   ]);
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);

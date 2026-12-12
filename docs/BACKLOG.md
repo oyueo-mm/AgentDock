@@ -15,7 +15,8 @@
 - [ ] 사용자가 직접 연 ChatGPT 탭 재사용 — `tabs` 권한 필요(승인 사항), 대안: 탭 그룹
 - [ ] 작업 공간 저장·복원, 창 분할 배치(windows API)
 - [ ] 대기 시간·생산성 분석 화면(별도 페이지)
-- [ ] IdeaDock 가져오기, SnapPrompt 수신(고정 확장 ID 기반 onMessageExternal)
+- [x] IdeaDock 가져오기 (v0.5.0, JSON 백업 로컬 읽기 전용)
+- [ ] SnapPrompt 수신(고정 확장 ID 기반 onMessageExternal)
 
 ## 다음
 1. 실사용 검증 결과 반영: DOM 규칙 라벨 보정, 오탐(작업 중 완료 알림) 여부

@@ -215,6 +215,32 @@ await step('workspace: link quick-switch reuses its tab, palette runs it, queue 
   assert.ok(recText.includes('Fake Project A'), recText);
   await panel.close();
 });
+await step('IdeaDock backup import: local only, links ideas to projects, adds drafts to the queue', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await sw.evaluate((k) => chrome.storage.local.set({ queue: [], links: { [k]: { github: 'https://github.com/example/fake-app', custom: [] } } }), pk);
+  const panel = await ctx.newPage();
+  const requests = [];
+  panel.on('request', (r) => { if (!r.url().startsWith('chrome-extension://')) requests.push(r.url()); });
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.locator('#ideaBox summary').click();
+  await panel.setInputFiles('#iFile', new URL('../tests/fixtures/ideadock-backup-v2.json', import.meta.url).pathname);
+  await panel.waitForSelector('#ideas li[data-idea="i1"]', { timeout: 3000 });
+  assert.equal(await panel.locator('#ideas li').count(), 2, 'completed and trashed ideas skipped');
+  assert.ok((await panel.locator('#ideas li[data-idea="i1"] .qmeta').innerText()).includes('Fake Project A'));
+  const stored = await sw.evaluate(() => chrome.storage.local.get('ideadock'));
+  assert.ok(!JSON.stringify(stored).includes('AAAA') && !JSON.stringify(stored).includes('본문'), 'body/images not stored');
+  await panel.locator('#ideas li[data-idea="i1"] .imp button').first().click();
+  await waitFor('queued', async () => ((await sw.evaluate(() => chrome.storage.local.get('queue'))).queue ?? []).length === 1);
+  const q = (await sw.evaluate(() => chrome.storage.local.get('queue'))).queue[0];
+  assert.equal(q.targetKey, pk);
+  assert.equal(q.text, '[IdeaDock · 가상 앱 개선] 로그인 화면 문구 정리');
+  // unlinked idea without a chosen target is refused, not guessed
+  await panel.locator('#ideas li[data-idea="i2"] .imp button').first().click();
+  assert.ok((await panel.locator('#iMsg').innerText()).includes('연결된 프로젝트가 없습니다'));
+  assert.deepEqual(requests, [], 'no network requests from the import');
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
+  await panel.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');
