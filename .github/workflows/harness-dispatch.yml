@@ -91,12 +91,12 @@ jobs:
 
   dispatch:
     needs: plan
-    if: (needs.plan.outputs.action == 'start' || needs.plan.outputs.action == 'fix') && needs.plan.outputs.live == 'true'
+    if: contains(fromJSON('["start","fix","review"]'), needs.plan.outputs.action) && needs.plan.outputs.live == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write   # claim: create commit + branch ref
-      statuses: write   # fix round marker on the PR head commit
+      statuses: write   # fix-round / review markers on the PR head commit
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -123,11 +123,18 @@ jobs:
             c=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" -f message="harness: claim $branch" -f tree="$tree" -f "parents[]=$base" --jq .sha)
             # 422 if the ref already exists → another run claimed it → fail closed.
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$c" > /dev/null
-          else
+          elif [ "$action" = fix ]; then
             sha=$(jq -r .decision.headSha decision.json)
             round=$(jq -r .decision.round decision.json)
             gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=success -f context=harness/dispatch \
               -f description="fix round $round dispatched" > /dev/null
+          elif [ "$action" = review ]; then
+            # Only verdict refs on a commit carrying this marker are trusted by the scheduler.
+            sha=$(jq -r .decision.headSha decision.json)
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=success -f context=harness/review-dispatch \
+              -f description="independent review dispatched" > /dev/null
+          else
+            echo "::error::unexpected action $action"; exit 1
           fi
           echo "action=$action" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"

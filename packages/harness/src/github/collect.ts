@@ -1,4 +1,4 @@
-import type { BranchFact, CommitFact, GitHubFacts, PullFact } from './types.js';
+import type { BranchFact, CommitFact, GitHubFacts, PullFact, ReviewFact } from './types.js';
 
 /**
  * Read-only GitHub REST collector (needs only contents/pull-requests/checks/statuses: read).
@@ -57,8 +57,28 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
     if (batch.length < 100) break;
   }
 
+  const reviewRefs = (await get<{ ref: string; object: { sha: string } }[]>(`${r}/git/matching-refs/heads/${REVIEW_PREFIX}`)) ?? [];
+  const reviews = parseReviewRefs(reviewRefs);
+
   const stopFile = await get(`${r}/contents/.harness/STOP?ref=${encodeURIComponent(o.baseBranch)}`, true);
-  return { now: (o.now ?? new Date()).toISOString(), stop: stopFile !== null, branches, pulls };
+  return { now: (o.now ?? new Date()).toISOString(), stop: stopFile !== null, branches, pulls, reviews };
+}
+
+export const REVIEW_PREFIX = 'harness-review/';
+
+/**
+ * Review verdict refs: `refs/heads/harness-review/<task>/<40-hex sha>-<pass|fail>` whose target is that same sha.
+ * A ref whose target differs from the sha in its name is ignored (verdict must be bound to the reviewed commit).
+ */
+export function parseReviewRefs(refs: { ref: string; object: { sha: string } }[]): ReviewFact[] {
+  const out: ReviewFact[] = [];
+  for (const x of refs) {
+    const m = /^refs\/heads\/harness-review\/([a-z0-9][a-z0-9-]{0,47})\/([0-9a-f]{40})-(pass|fail)$/.exec(x.ref);
+    if (!m || m[2] !== x.object.sha) continue;
+    out.push({ taskId: m[1]!, sha: m[2]!, verdict: m[3] as 'pass' | 'fail' });
+  }
+  // fail wins over pass for the same commit
+  return out.sort((a, b) => (a.verdict === b.verdict ? 0 : a.verdict === 'fail' ? -1 : 1));
 }
 
 async function commitFact(
@@ -76,5 +96,6 @@ async function commitFact(
     .map((c) => ({ name: c.name, conclusion: c.conclusion }));
   const statuses = (await get<{ context: string; created_at: string }[]>(`${r}/commits/${sha}/statuses?per_page=100`))!;
   const dispatched = statuses.find((s) => s.context === 'harness/dispatch');
-  return { sha, checks, dispatchedAt: dispatched?.created_at ?? null };
+  const reviewDispatched = statuses.find((s) => s.context === 'harness/review-dispatch');
+  return { sha, checks, dispatchedAt: dispatched?.created_at ?? null, reviewDispatchedAt: reviewDispatched?.created_at ?? null };
 }

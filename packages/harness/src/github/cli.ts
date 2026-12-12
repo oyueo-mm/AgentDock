@@ -5,11 +5,14 @@
  *   node dist/harness-cli.mjs collect --config .harness/config.json > facts.json
  *   node dist/harness-cli.mjs plan --config .harness/config.json --queue .harness/queue.json \
  *        --facts facts.json --out decision.json --summary summary.md [--live]
+ *   node dist/harness-cli.mjs scope --config .harness/config.json --queue .harness/queue.json \
+ *        --branch harness/<task>/a1 --files files.txt   (exit 1 on violation)
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { collectFacts } from './collect.js';
 import { buildFirePayload, renderSummary } from './payload.js';
-import { schedule } from './scheduler.js';
+import { checkScope } from './scope.js';
+import { parseBranch, schedule } from './scheduler.js';
 import type { GitHubFacts, HarnessConfig, Queue } from './types.js';
 
 function arg(name: string): string | undefined {
@@ -26,6 +29,22 @@ const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
 async function main(): Promise<void> {
   const cmd = process.argv[2];
   const cfg = readJson<HarnessConfig>(need('config'));
+
+  if (cmd === 'scope') {
+    const queue = readJson<Queue>(need('queue'));
+    const branch = need('branch');
+    const parsed = parseBranch(cfg, branch);
+    if (!parsed) throw new Error(`not a harness claim branch: ${branch}`);
+    const task = queue.tasks.find((t) => t.id === parsed.taskId);
+    if (!task) throw new Error(`branch ${branch} names no queued task`);
+    const files = readFileSync(need('files'), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
+    const res = checkScope(files, task, cfg);
+    for (const v of res.violations) process.stdout.write(`::error::${v.reason}: ${v.path}\n`);
+    process.stdout.write(res.ok ? `ok: ${files.length} files within scope of ${task.id}\n` : `scope violations: ${res.violations.length}\n`);
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo) throw new Error('GITHUB_REPOSITORY is required');
 

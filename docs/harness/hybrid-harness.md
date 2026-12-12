@@ -58,6 +58,16 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 4. 첫 작업을 `.harness/queue.json`에 넣고 `config.json`을 `enabled: true`, `mode: "live"`로 바꾸는 PR 병합. 그 전까지는 Dry Run 요약만 Actions에 표시된다.
 5. (권장) main 브랜치 보호의 필수 체크에 `check`(확장 CI)와 `guard`(Harness Guard) 추가.
 
-## 5. 아직 실사용 검증 안 된 것
+## 5. 연속 실행과 자동 병합 (2단계)
+
+작업 하나의 흐름: `start`(작업자 세션이 PR 생성) → 필수 검사 + Guard → 실패 시 `fix`(최대 `maxFixRounds`) → 통과하면 `review`(새 세션이 같은 head 커밋을 독립 검증) → 통과 판정이면 `merge`(sha 고정 병합) → 병합이 Dispatch를 다시 실행해 의존 작업 `start`.
+
+- **자동 병합 대상**: `automation: autonomous`, 위험도가 `autoMergeRisks`, 종류(`kind`)가 `autoMergeKinds`(docs·tests·improvement), `allowedPaths`가 선언된 작업만. 그 밖은 검증 통과 후 사용자 병합 대기.
+- **변경 범위 검사**: Harness Guard가 base 커밋의 코드·설정으로만 실행해, 바뀐 파일(이름 변경 전 경로 포함)이 `allowedPaths` 안이고 `protectedPaths`(+ 항상 `.github/`, `.harness/`) 밖인지 본다. 보안 정책·권한(manifest)·스크립트·하네스 제어 코드·패키지 파일은 보호 경로다.
+- **독립 검증 판정**: 검증 세션은 코드를 바꾸지 않고 `harness-review/<task>/<head sha>-pass|fail` 브랜치 ref를 그 커밋에 만든다. 스케줄러는 워크플로가 `harness/review-dispatch` 상태를 남긴 그 커밋의 판정만 인정한다(작업자가 스스로 통과 판정을 만들어도 무시). head가 바뀌면 다시 검증한다. 불합격은 실패한 검사 `review`로 보고 fix 라운드로 간다.
+- **예산**: start·fix·review가 모두 하루 디스패치 수에 포함된다. 병합은 AI를 쓰지 않으므로 포함하지 않는다.
+- **한계**: 작업자와 검증자는 같은 예약 작업(같은 GitHub 권한)이라 권한 분리가 아니라 맥락 분리다. 판정 위조는 위 상태 표시 조건으로 줄였지만 완전히 막지는 못한다. 그래서 자동 병합은 보호 경로 밖의 저위험 변경으로 한정한다.
+
+## 6. 아직 실사용 검증 안 된 것
 
 `/fire` 실제 호출과 응답, 예약 작업 세션이 지정 브랜치에 푸시하는지, GitHub API 실제 수집, 병합 sha 가드 동작. 가상 검증 결과는 [verification.md](verification.md).

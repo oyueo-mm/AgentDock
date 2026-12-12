@@ -17,9 +17,17 @@ export interface HarnessConfig {
   maxFixRounds: number;
   /** A claim branch with no PR older than this is treated as an abandoned attempt. */
   claimLeaseHours: number;
-  /** Risks for which the routine may enable GitHub auto-merge (required checks still gate it). */
+  /** Risks eligible for auto-merge (required checks + independent review still gate it). */
   autoMergeRisks: Risk[];
+  /** Task kinds eligible for auto-merge. Missing → none. */
+  autoMergeKinds?: TaskKindTag[];
+  /** Require an independent AI review verdict on the exact head commit before auto-merge. Default true. */
+  requireReview?: boolean;
+  /** Paths a harness task may never change (prefix match). Enforced by Guard. */
+  protectedPaths?: string[];
 }
+
+export type TaskKindTag = 'docs' | 'tests' | 'improvement' | 'feature' | 'security' | 'config';
 
 /** One entry of `.harness/queue.json`. Text here is user-authored (reviewed on main). */
 export interface QueueTask {
@@ -35,6 +43,10 @@ export interface QueueTask {
   requiredChecks: string[];
   /** User pre-approval for tasks the automation level would otherwise hold. */
   approved?: boolean;
+  /** Category used by the auto-merge policy. Missing → never auto-merged. */
+  kind?: TaskKindTag;
+  /** Path patterns the task may change: exact path, or prefix ending in "/". Enforced by Guard. */
+  allowedPaths?: string[];
 }
 
 export interface Queue {
@@ -53,6 +65,15 @@ export interface CommitFact {
   checks: CheckFact[];
   /** ISO time a `harness/dispatch` commit status was set on this commit (fix round dispatched). */
   dispatchedAt: string | null;
+  /** ISO time a `harness/review-dispatch` status was set (independent review dispatched). */
+  reviewDispatchedAt?: string | null;
+}
+
+/** Review verdict published by the reviewer session as ref `harness-review/<task>/<sha>-<verdict>` pointing at <sha>. */
+export interface ReviewFact {
+  taskId: string;
+  sha: string;
+  verdict: 'pass' | 'fail';
 }
 
 export interface PullFact {
@@ -81,6 +102,7 @@ export interface GitHubFacts {
   stop: boolean;
   branches: BranchFact[];
   pulls: PullFact[];
+  reviews?: ReviewFact[];
 }
 
 export type HarnessTaskState =
@@ -90,6 +112,7 @@ export type HarnessTaskState =
   | 'ready'
   | 'running'
   | 'verifying'
+  | 'reviewing'
   | 'needs_fix'
   | 'awaiting_merge'
   | 'completed'
@@ -108,12 +131,16 @@ export interface TaskStatus {
   headSha: string | null;
   fixRounds: number;
   failingChecks: string[];
+  /** Checks passed and auto-merge policy wants an independent review that has not been dispatched. */
+  needsReview: boolean;
 }
 
 export type Decision =
   | { action: 'none'; reason: string }
   | { action: 'start'; taskId: string; attempt: number; branch: string }
   | { action: 'fix'; taskId: string; pr: number; branch: string; headSha: string; failingChecks: string[]; round: number }
+  /** Independent review of the exact head commit by a fresh session. Counts as a dispatch. */
+  | { action: 'review'; taskId: string; pr: number; branch: string; headSha: string }
   /** Merge exactly the verified head commit (REST merge with sha guard). No AI involved. */
   | { action: 'merge'; taskId: string; pr: number; branch: string; headSha: string };
 

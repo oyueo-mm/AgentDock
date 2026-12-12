@@ -63,6 +63,7 @@ const pr = (n: number, headRef: string, over: Partial<PullFact> = {}): PullFact 
   ...over,
 });
 const PASS = { check: 'success', guard: 'success' };
+const SHA40 = 'a'.repeat(40);
 
 describe('cloud scheduler: queue and dependencies', () => {
   it('starts the first ready task with a deterministic claim branch', () => {
@@ -187,10 +188,11 @@ describe('cloud scheduler: policy, limits and stop', () => {
 
 describe('fire payload and summary', () => {
   it('contains task data from the queue and check names, never CI logs; auto-merge only per policy', () => {
-    const q = queue(qt('a'));
+    const q = queue(qt('a', { kind: 'tests', allowedPaths: ['tests/'] }));
+    const auto = cfg({ automation: 'autonomous', autoMergeKinds: ['tests'] });
     const open = pr(5, 'harness/a/a1', { commits: [commit('h1', { check: 'failure', guard: 'success' })] });
-    const r = schedule(q, cfg({ automation: 'autonomous' }), facts({ pulls: [open] }));
-    const text = buildFirePayload(r.decision, q, cfg({ automation: 'autonomous' }), 'o/r')!;
+    const r = schedule(q, auto, facts({ pulls: [open] }));
+    const text = buildFirePayload(r.decision, q, auto, 'o/r')!;
     const json = JSON.parse(text.split('```json\n')[1]!.split('\n```')[0]!);
     expect(json).toMatchObject({ harness: 1, action: 'fix', pr: 5, failingChecks: ['check'], autoMergeAllowed: true, task: { id: 'a' } });
     expect(buildFirePayload({ action: 'none', reason: 'x' }, q, cfg(), 'o/r')).toBeNull();
@@ -217,7 +219,11 @@ describe('collector (fake fetch)', () => {
           { name: 'check', conclusion: 'success', started_at: '2026-12-12T11:00:00Z' },
         ],
       },
-      '/repos/o/r/commits/h3/statuses?per_page=100': [{ context: 'harness/dispatch', created_at: hoursAgo(0.5) }],
+      '/repos/o/r/commits/h3/statuses?per_page=100': [
+        { context: 'harness/dispatch', created_at: hoursAgo(0.5) },
+        { context: 'harness/review-dispatch', created_at: hoursAgo(0.25) },
+      ],
+      '/repos/o/r/git/matching-refs/heads/harness-review/': [{ ref: `refs/heads/harness-review/a/${SHA40}-pass`, object: { sha: SHA40 } }],
     };
     const methods: string[] = [];
     const fakeFetch = (async (url: string, init?: RequestInit) => {
@@ -234,13 +240,16 @@ describe('collector (fake fetch)', () => {
     expect(f.pulls.map((p) => [p.number, p.sameRepo, p.commits.length])).toEqual([[3, true, 1], [4, false, 0]]);
     expect(f.pulls[0]!.commits[0]!.checks[0]).toEqual({ name: 'check', conclusion: 'success' });
     expect(f.pulls[0]!.commits[0]!.dispatchedAt).toBe(hoursAgo(0.5));
+    expect(f.pulls[0]!.commits[0]!.reviewDispatchedAt).toBe(hoursAgo(0.25));
+    expect(f.reviews).toEqual([{ taskId: 'a', sha: SHA40, verdict: 'pass' }]);
   });
 });
 
 describe('cloud scheduler: merge decisions', () => {
   const verified = pr(5, 'harness/a/a1', { commits: [commit('h1', PASS)] });
-  it('autonomous + allowed risk → merge exactly the verified head sha, before anything else', () => {
-    const r = schedule(queue(qt('a'), qt('b')), cfg({ automation: 'autonomous', maxDispatchPerDay: 0 }), facts({ pulls: [verified] }));
+  it('autonomous + allowed risk/kind (review not required) → merge exactly the verified head sha, before anything else', () => {
+    const c = cfg({ automation: 'autonomous', maxDispatchPerDay: 0, autoMergeKinds: ['docs'], requireReview: false });
+    const r = schedule(queue(qt('a', { kind: 'docs', allowedPaths: ['docs/'] }), qt('b')), c, facts({ pulls: [verified] }));
     expect(r.decision).toEqual({ action: 'merge', taskId: 'a', pr: 5, branch: 'harness/a/a1', headSha: 'h1' });
   });
   it('supervised (or risk outside policy) waits for the user to merge', () => {

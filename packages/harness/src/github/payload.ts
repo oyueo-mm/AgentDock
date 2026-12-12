@@ -1,4 +1,5 @@
 import type { Decision, HarnessConfig, Queue } from './types.js';
+import { autoMergeEligible } from './scheduler.js';
 
 /**
  * Builds the `text` sent to the scheduled task's /fire endpoint.
@@ -18,7 +19,14 @@ export function buildFirePayload(decision: Decision, queue: Queue, cfg: HarnessC
     branch: decision.branch,
     ...(decision.action === 'fix'
       ? { pr: decision.pr, headSha: decision.headSha, failingChecks: decision.failingChecks, round: decision.round }
-      : { attempt: decision.attempt }),
+      : decision.action === 'review'
+        ? {
+            pr: decision.pr,
+            headSha: decision.headSha,
+            reviewRefPass: `harness-review/${task.id}/${decision.headSha}-pass`,
+            reviewRefFail: `harness-review/${task.id}/${decision.headSha}-fail`,
+          }
+        : { attempt: decision.attempt }),
     task: {
       id: task.id,
       title: task.title,
@@ -27,8 +35,10 @@ export function buildFirePayload(decision: Decision, queue: Queue, cfg: HarnessC
       requiredChecks: task.requiredChecks,
       risk: task.risk,
       resources: task.resources,
+      kind: task.kind,
+      allowedPaths: task.allowedPaths,
     },
-    autoMergeAllowed: cfg.automation === 'autonomous' && cfg.autoMergeRisks.includes(task.risk),
+    autoMergeAllowed: autoMergeEligible(task, cfg),
   };
   return ['HARNESS_TASK', '```json', JSON.stringify(body, null, 2), '```'].join('\n');
 }
@@ -45,7 +55,9 @@ export function renderSummary(
         ? `**결정: 시작** \`${d.taskId}\` → 브랜치 \`${d.branch}\``
         : d.action === 'merge'
           ? `**결정: 병합** \`${d.taskId}\` PR #${d.pr} @ \`${d.headSha.slice(0, 7)}\``
-          : `**결정: 수정** \`${d.taskId}\` PR #${d.pr} (라운드 ${d.round}, 실패: ${d.failingChecks.join(', ')})`;
+          : d.action === 'review'
+            ? `**결정: 독립 검증** \`${d.taskId}\` PR #${d.pr} @ \`${d.headSha.slice(0, 7)}\``
+            : `**결정: 수정** \`${d.taskId}\` PR #${d.pr} (라운드 ${d.round}, 실패: ${d.failingChecks.join(', ')})`;
   const rows = result.statuses.map((s) => `| \`${s.id}\` | ${s.state} | ${s.reason.replaceAll('|', '\\|')} |`);
   return [
     `## Harness ${live ? 'LIVE' : 'Dry Run'}`,

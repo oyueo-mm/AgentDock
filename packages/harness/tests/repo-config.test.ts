@@ -1,7 +1,7 @@
 /** Static checks on the committed harness policy files and workflows (virtual). */
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { schedule, validateQueue, type HarnessConfig, type Queue, type QueueTask } from '../src/index.js';
+import { autoMergeEligible, checkScope, schedule, validateQueue, type HarnessConfig, type Queue, type QueueTask } from '../src/index.js';
 
 const root = new URL('../../../', import.meta.url);
 const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
@@ -10,21 +10,45 @@ describe('.harness files', () => {
   const cfg = JSON.parse(read('.harness/config.json')) as HarnessConfig;
   const queue = JSON.parse(read('.harness/queue.json')) as Queue;
 
-  it('first experiment: dry_run, no auto-merge, 1 active task, 4 dispatches/day, 3 attempts', () => {
+  it('continuous experiment: 1 active task, <=4 dispatches/day, 3 attempts, low-risk docs/tests/improvement only', () => {
     expect(['dry_run', 'live']).toContain(cfg.mode); // live also needs repo variable HARNESS_LIVE=true
-    expect(cfg.autoMergeRisks).toEqual([]);
-    expect(cfg.automation).toBe('supervised');
     expect(cfg.maxActiveTasks).toBe(1);
-    expect(cfg.maxDispatchPerDay).toBeLessThanOrEqual(4); // first live run: 1
+    expect(cfg.maxDispatchPerDay).toBeLessThanOrEqual(4);
     expect(cfg.maxAttemptsPerTask).toBe(3);
+    expect(cfg.maxFixRounds).toBeLessThanOrEqual(3);
+    expect(cfg.autoMergeRisks).toEqual(['low']);
+    for (const k of cfg.autoMergeKinds ?? []) expect(['docs', 'tests', 'improvement']).toContain(k);
+    expect(cfg.requireReview).not.toBe(false); // independent review on the same commit is mandatory
     expect(queue.tasks.every((t) => t.risk === 'low')).toBe(true);
+  });
+
+  it('security, permission, workflow and harness-control files are protected from harness tasks', () => {
+    for (const p of [
+      'packages/harness/src/github/',
+      'scripts/',
+      'public/manifest.json',
+      'docs/policies/',
+      'CLAUDE.md',
+      'AGENTS.md',
+      'package.json',
+      'package-lock.json',
+    ]) {
+      expect(cfg.protectedPaths).toContain(p);
+    }
+    for (const t of queue.tasks) {
+      if (!autoMergeEligible(t, cfg)) continue;
+      expect(t.allowedPaths!.length).toBeGreaterThan(0);
+      for (const a of t.allowedPaths!) expect(checkScope([a.endsWith('/') ? `${a}x` : a], t, cfg).ok).toBe(true);
+      expect(['security', 'config', 'feature']).not.toContain(t.kind);
+    }
   });
 
   it('with an empty GitHub state the first queued task is selected (Dry Run decision)', () => {
     const r = schedule(queue, cfg, { now: new Date().toISOString(), stop: false, branches: [], pulls: [] });
     expect(cfg.enabled).toBe(true);
     expect(queue.tasks.length).toBeGreaterThan(0);
-    expect(r.decision).toMatchObject({ action: 'start', taskId: queue.tasks[0]!.id, attempt: 1 });
+    const first = queue.tasks.find((t) => t.deps.length === 0 && r.statuses.find((s) => s.id === t.id)!.state === 'ready');
+    expect(r.decision).toMatchObject({ action: 'start', taskId: first!.id, attempt: 1 });
     expect(schedule(queue, cfg, { now: new Date().toISOString(), stop: true, branches: [], pulls: [] }).decision.action).toBe('none');
   });
 
@@ -54,5 +78,16 @@ describe('workflows', () => {
     expect(guard).not.toContain('secrets.');
     expect(guard).toContain("grep -E '^(\\.harness/|\\.github/)'");
     expect(guard).not.toContain('pull_request_target');
+    // scope check runs base code/config only: the only checkout is the base sha, without credentials
+    expect(guard.match(/actions\/checkout/g)).toHaveLength(1);
+    expect(guard).toContain('ref: ${{ github.event.pull_request.base.sha }}');
+    expect(guard).toContain('persist-credentials: false');
+    expect(guard).toMatch(/harness-cli\.mjs scope /);
+  });
+
+  it('review markers and verdicts are bound to the dispatched head commit', () => {
+    expect(dispatch).toContain('context=harness/review-dispatch');
+    expect(dispatch).toContain(`contains(fromJSON('["start","fix","review"]'), needs.plan.outputs.action)`);
+    expect(dispatch).toMatch(/-f sha="\$sha" -f merge_method=squash/);
   });
 });

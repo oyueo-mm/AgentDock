@@ -1,13 +1,27 @@
 {
   "enabled": true,
   "mode": "live",
-  "automation": "supervised",
+  "automation": "autonomous",
   "baseBranch": "main",
   "branchPrefix": "harness/",
   "maxActiveTasks": 1,
-  "maxDispatchPerDay": 1,
+  "maxDispatchPerDay": 4,
   "maxAttemptsPerTask": 3,
   "maxFixRounds": 3,
   "claimLeaseHours": 6,
-  "autoMergeRisks": []
+  "autoMergeRisks": ["low"],
+  "autoMergeKinds": ["docs", "tests", "improvement"],
+  "requireReview": true,
+  "protectedPaths": [
+    "packages/harness/src/github/",
+    "packages/harness/package.json",
+    "packages/harness/package-lock.json",
+    "scripts/",
+    "public/manifest.json",
+    "docs/policies/",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "package.json",
+    "package-lock.json"
+  ]
 }
