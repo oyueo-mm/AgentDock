@@ -10,6 +10,11 @@ on:
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
+    inputs:
+      simulate_stop:
+        description: 'Run as if the emergency stop were set (verification)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -40,7 +45,7 @@ jobs:
       - name: Collect GitHub facts (read-only)
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HARNESS_STOP: ${{ vars.HARNESS_STOP }}
+          HARNESS_STOP: ${{ vars.HARNESS_STOP || (inputs.simulate_stop && '1') || '' }}
         run: node packages/harness/dist/harness-cli.mjs collect --config .harness/config.json > facts.json
       - name: Plan
         id: plan

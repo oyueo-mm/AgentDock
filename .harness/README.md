@@ -4,6 +4,6 @@
 
 - `config.json`: 마스터 스위치(`enabled`), `mode`(`dry_run`/`live`), 자동화 수준, 동시 작업·일일 디스패치·재시도·수정 라운드 상한.
 - `queue.json`: 작업 목록(의존성·자원 잠금·위험도·필수 체크). 템플릿은 `templates/`.
-- 긴급 정지: 이 폴더에 `STOP` 파일을 추가하거나 저장소 변수 `HARNESS_STOP`을 아무 값으로 설정. 실행 중인 클라우드 세션은 claude.ai/code에서 직접 중지해야 합니다.
+- 긴급 정지: 이 폴더에 `STOP` 파일을 추가하거나 저장소 변수 `HARNESS_STOP`을 아무 값으로 설정(`false`·`0`도 정지로 취급됨, 해제하려면 변수를 삭제). 실행 중인 클라우드 세션은 claude.ai/code에서 직접 중지해야 합니다.
 
 자세한 구조: `docs/harness/hybrid-harness.md`
