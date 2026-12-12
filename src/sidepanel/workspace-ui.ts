@@ -20,15 +20,22 @@ export interface WorkspaceData {
   settings: Settings;
 }
 
+let savesInFlight = 0;
+let pruned = false;
 let data: WorkspaceData = { sessions: [], queue: [], links: {}, settings: undefined as unknown as Settings };
 
 export async function loadWorkspace(sessions: SessionRecord[], settings: Settings): Promise<WorkspaceData> {
   const r = await chrome.storage.local.get(['queue', 'links']);
-  data = { sessions, settings, queue: (r.queue as QueueItem[] | undefined) ?? [], links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
+  // While a queue save is in flight, memory is newer than what this read returned.
+  const queue = savesInFlight ? data.queue : (r.queue as QueueItem[] | undefined) ?? [];
+  data = { sessions, settings, queue, links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
   renderRecommendations();
   renderQueue();
   renderProjectSelects();
-  void pruneImages(new Set(data.queue.filter((x) => x.images).map((x) => x.id))).catch(() => {});
+  if (!pruned && !savesInFlight) {
+    pruned = true; // once per panel start, not on every storage change
+    void pruneImages(new Set(data.queue.filter((x) => x.images).map((x) => x.id))).catch(() => {});
+  }
   onWorkspaceLoaded?.(data);
   return data;
 }
@@ -137,11 +144,14 @@ function renderRecommendations() {
 async function saveQueue(q: QueueItem[]) {
   const prev = data.queue;
   data.queue = q;
+  savesInFlight++;
   try {
     await chrome.storage.local.set({ queue: q });
   } catch (e) {
-    data.queue = prev;
+    if (data.queue === q) data.queue = prev; // don't undo a newer edit
     throw e;
+  } finally {
+    savesInFlight--;
   }
 }
 

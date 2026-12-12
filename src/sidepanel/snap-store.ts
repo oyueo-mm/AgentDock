@@ -31,21 +31,45 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 
 /** Store and read back: resolves only when every blob is durably present. */
 export async function putImages(queueId: string, blobs: Blob[]): Promise<void> {
-  await tx('readwrite', (s) => { s.put(blobs, queueId); });
+  await tx('readwrite', (s) => { s.put({ blobs, at: Date.now() }, queueId); });
   const back = await getImages(queueId);
   if (back.length !== blobs.length || back.some((b, i) => b.size !== blobs[i]?.size)) throw new Error('verify');
 }
 
 export async function getImages(queueId: string): Promise<Blob[]> {
-  return ((await tx<Blob[]>('readonly', (s) => s.get(queueId))) as Blob[] | undefined) ?? [];
+  const v = (await tx<{ blobs: Blob[] }>('readonly', (s) => s.get(queueId))) as { blobs?: Blob[] } | undefined;
+  return v?.blobs ?? [];
 }
 
 export async function deleteImages(queueId: string): Promise<void> {
   await tx('readwrite', (s) => { s.delete(queueId); });
 }
 
-/** Remove images whose queue item no longer exists (deleted elsewhere, or a failed save). */
-export async function pruneImages(keep: Set<string>): Promise<void> {
-  const keys = ((await tx<IDBValidKey[]>('readonly', (s) => s.getAllKeys())) as IDBValidKey[] | undefined) ?? [];
-  for (const k of keys) if (typeof k === 'string' && !keep.has(k)) await deleteImages(k);
+/** Images written less than this long ago are never pruned (their queue item may still be saving). */
+export const PRUNE_MIN_AGE_MS = 10 * 60_000;
+
+/**
+ * Remove images whose queue item no longer exists (deleted in another panel, or a crashed save).
+ * Only entries older than PRUNE_MIN_AGE_MS, so an in-progress receive is never touched.
+ */
+export async function pruneImages(keep: Set<string>, now = Date.now()): Promise<number> {
+  const db = await open();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      let removed = 0;
+      const t = db.transaction(STORE, 'readwrite');
+      const req = t.objectStore(STORE).openCursor();
+      req.onsuccess = () => {
+        const c = req.result;
+        if (!c) return;
+        const at = (c.value as { at?: number } | undefined)?.at ?? 0;
+        if (typeof c.key === 'string' && !keep.has(c.key) && now - at >= PRUNE_MIN_AGE_MS) { c.delete(); removed++; }
+        c.continue();
+      };
+      t.oncomplete = () => resolve(removed);
+      t.onerror = () => reject(t.error);
+    });
+  } finally {
+    db.close();
+  }
 }

@@ -3,7 +3,7 @@ import {
   type AckLedgerEntry, type RefuseReason, type SnapResult,
 } from '../core/snapprompt';
 import { newItemId, queueDraft, queueHas, removeQueueItem, workspaceProjects } from './workspace-ui';
-import { deleteImages, putImages } from './snap-store';
+import { deleteImages, getImages, putImages } from './snap-store';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 /** Windows we opened → the project token each was opened for; results are only taken from these. */
@@ -11,8 +11,15 @@ const opened = new Map<Window, string>();
 /** Results being stored right now, by message id: a retry waits for the same outcome. */
 const inFlight = new Map<string, Promise<Outcome>>();
 const LEDGER_KEY = 'snapAckLedger';
+/** Every receive (store + ledger update) runs one at a time: no lost ledger or queue writes. */
+let chain: Promise<unknown> = Promise.resolve();
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const p = chain.then(fn, fn);
+  chain = p.catch(() => {});
+  return p;
+}
 
-type Outcome = { ok: true; queueId: string; label: string; images: number; duplicate?: boolean } | { ok: false; reason: RefuseReason };
+type Outcome = { ok: true; queueId: string; label: string; images: number; composite?: boolean; duplicate?: boolean } | { ok: false; reason: RefuseReason };
 
 const REASON_KO: Record<RefuseReason, string> = {
   origin: '허용되지 않은 곳에서 보냈습니다',
@@ -49,8 +56,9 @@ async function store(projectKey: string, r: SnapResult): Promise<Outcome> {
     const id = await queueDraft(projectKey, r.markdown, { id: queueId, images: blobs.length });
     queued = id === queueId;
     if (!queued || !(await queueHas(queueId))) throw new Error('queue');
+    if (blobs.length && (await getImages(queueId)).length !== blobs.length) throw new Error('images');
     if (r.id) await chrome.storage.local.set({ [LEDGER_KEY]: ledgerAdd(await readLedger(), { id: r.id, at: Date.now(), queueId }, Date.now()) });
-    return { ok: true, queueId, label, images: blobs.length };
+    return { ok: true, queueId, label, images: blobs.length, composite: !!r.composite };
   } catch {
     if (queued) await removeQueueItem(queueId).catch(() => {});
     if (blobs.length) await deleteImages(queueId).catch(() => {});
@@ -59,10 +67,10 @@ async function store(projectKey: string, r: SnapResult): Promise<Outcome> {
 }
 
 async function handle(projectKey: string, r: SnapResult): Promise<Outcome> {
-  if (!r.id) return store(projectKey, r);
+  if (!r.id) return serial(() => store(projectKey, r));
   const pending = inFlight.get(r.id);
   if (pending) return pending;
-  const p = (async (): Promise<Outcome> => {
+  const p = serial(async (): Promise<Outcome> => {
     const prior = ledgerFind(await readLedger(), r.id!, Date.now());
     if (prior) {
       // Already stored once (even if the user has since removed it): never queue the same message twice.
@@ -70,7 +78,7 @@ async function handle(projectKey: string, r: SnapResult): Promise<Outcome> {
       return { ok: true, queueId: prior.queueId, label, images: 0, duplicate: true };
     }
     return store(projectKey, r);
-  })();
+  });
   inFlight.set(r.id, p);
   try { return await p; } finally { inFlight.delete(r.id); }
 }
@@ -107,7 +115,7 @@ export function initSnapPromptUi() {
       if (o.ok) {
         show(o.duplicate
           ? `같은 SnapPrompt 결과가 다시 와서 이미 있는 대기열 항목으로 확인했습니다 ('${o.label}').`
-          : `SnapPrompt 지시문${o.images ? `과 이미지 ${o.images}장` : ''}을 '${o.label}' 대기열에 저장했습니다. 대기열의 버튼으로 복사하세요. 자동 전송하지 않습니다.`);
+          : `SnapPrompt 지시문${o.images ? (o.composite ? '과 합성 이미지 1장' : `과 이미지 ${o.images}장`) : ''}을 '${o.label}' 대기열에 저장했습니다. 대기열의 버튼으로 복사하세요. 자동 전송하지 않습니다.`);
       } else {
         show(`SnapPrompt 결과를 저장하지 못했습니다: ${REASON_KO[o.reason]}. SnapPrompt에서 다시 보내세요.`);
       }
