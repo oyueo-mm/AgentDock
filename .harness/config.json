@@ -1,0 +1,13 @@
+{
+  "enabled": false,
+  "mode": "dry_run",
+  "automation": "supervised",
+  "baseBranch": "main",
+  "branchPrefix": "harness/",
+  "maxActiveTasks": 1,
+  "maxDispatchPerDay": 4,
+  "maxAttemptsPerTask": 3,
+  "maxFixRounds": 3,
+  "claimLeaseHours": 6,
+  "autoMergeRisks": []
+}

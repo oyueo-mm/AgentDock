@@ -1,0 +1,63 @@
+# 하이브리드 하네스: 예약 작업(실행) + GitHub(상태·증거)
+
+조사일 2026-12-12. 출처: [예약 작업 문서](https://code.claude.com/docs/en/routines), [Claude Code GitHub Actions](https://code.claude.com/docs/en/github-actions), [법적 고지](https://code.claude.com/docs/en/legal-and-compliance), [codex exec](https://learn.chatgpt.com/docs/non-interactive-mode), [Codex GitHub 리뷰](https://learn.chatgpt.com/docs/third-party/github.md).
+
+## 1. 실행 방식 비교
+
+| 방식 | 인증·과금 | 장점 | 한계 | 판단 |
+| --- | --- | --- | --- | --- |
+| 예약 작업 **API 트리거** (`/fire`) | 작업별 bearer 토큰. **구독 사용량**(추가 크레딧 꺼두면 한도에서 거절). claude.ai 사용자 전용, research preview(beta 헤더) | 실행 시점·대상 작업을 **결정론 코드가 고른다**. `text`로 작업 JSON 전달. 응답에 세션 URL | 시간당 30회/작업, 100회/계정. 토큰 소지자는 누구나 실행 가능 → 비밀 보관 필수 | **주 경로** |
+| 예약 작업 **GitHub 트리거** | Claude GitHub App 설치 필요, 구독 사용량 | 토큰 보관 불필요 | 이벤트마다 새 세션(중복 가능), 시간당 상한 초과 이벤트는 **버려짐**, 다음 작업 선택을 AI가 하게 됨 | 보조(검토용 세션 등). 작업 착수엔 미사용 |
+| 예약 작업 **정기 실행** | 구독 사용량, 시간당 100회/계정 | 단순 | 할 일이 없어도 세션 소비(토큰 낭비) | 사용 안 함. 정기 확인은 Actions cron(무료·결정론)이 대신 |
+| **Claude Code GitHub Actions** | `ANTHROPIC_API_KEY`(별도 과금) 또는 `CLAUDE_CODE_OAUTH_TOKEN`(구독, 발급자 개인에 묶임) + Actions 분 | CI 안에서 완결 | 구독 토큰을 공개 저장소 비밀에 두는 위험, 조직 공유엔 API 키 권장 | 대체 경로. 기본 비활성 |
+| **Codex** (`codex exec`, Codex GitHub 리뷰) | CI는 API 키 권장(별도 과금). `@codex review`는 ChatGPT 계정 연동 | 다른 모델의 독립 리뷰 | ChatGPT 관리 인증은 신뢰된 러너만, 플랜별 범위 문서 미확인 | 독립 검증 보조(수동/자동 리뷰). 실행 경로로는 미채택 |
+
+**별도 유료 API는 기본으로 쓰지 않는다.** API 키 경로와 예약 작업 추가 사용 크레딧은 사용자가 명시적으로 승인하기 전까지 꺼 둔다.
+
+## 2. 구조
+
+```
+.harness/queue.json (사용자만 수정)          GitHub = 상태·증거 계층
+        │                                     ├ claim 브랜치 harness/<task>/a<n>
+        ▼                                     ├ PR + 필수 체크(check, guard) on head SHA
+Harness Dispatch (Actions, cron 30분 + main push + 수동)
+  plan  : GITHUB_TOKEN 읽기 전용 → 사실 수집 → 결정론 스케줄러 → Dry Run 요약
+  merge : 검증된 head SHA만 REST 병합(sha 가드) → 디스패치 재실행
+  dispatch (live일 때만): 원자적 claim(ref 생성) / 수정 라운드 표시(status) → /fire
+        │
+        ▼
+Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
+  지정 브랜치에서 그 작업 하나만 구현 → PR → CI·Guard가 검증 → 다음 디스패치가 판정
+```
+
+- 다음 작업은 **AI 완료 메시지가 아니라** GitHub의 병합 여부 + 해당 커밋의 필수 체크로 결정한다.
+- 중복 방지: 디스패치 워크플로는 `concurrency`로 직렬화, 새 작업은 git ref 생성(이미 있으면 422로 실패)으로 원자적 선점, 수정 라운드는 커밋 상태 `harness/dispatch`로 한 번만.
+- 실패 복구: 체크 실패 → 같은 PR에 수정 라운드(최대 3), 리스(6시간) 안에 PR이 없으면 시도 실패, 작업당 시도 3회 후 중단·알림.
+- 병합: `automation=autonomous`이고 위험도가 `autoMergeRisks`에 있을 때만 워크플로가 병합. 그 외엔 "사용자 병합 대기". 브랜치 보호의 필수 체크가 최종 관문.
+- 긴급 정지: `.harness/STOP` 파일 또는 저장소 변수 `HARNESS_STOP`. 이후 디스패치·병합 모두 차단. 이미 실행 중인 클라우드 세션은 AgentDock이 중지할 수 없으며 claude.ai/code에서 사용자가 중지(요약에 명시).
+- 사용량: 구독 사용량은 외부에서 측정할 수 없으므로 "확인 불가"로 두고, **일일 디스패치 수**(`maxDispatchPerDay`)로 상한을 건다.
+
+## 3. 보안·권한
+
+| 항목 | 정책 |
+| --- | --- |
+| GitHub 토큰 | 기본 `GITHUB_TOKEN`. plan 잡은 읽기 전용, 쓰기는 merge/dispatch 잡에만 최소 범위(`contents`, `statuses`, `pull-requests`, `actions`) |
+| 예약 작업 토큰 | GitHub Actions Secrets(`HARNESS_ROUTINE_TOKEN`, `HARNESS_ROUTINE_FIRE_URL`)에만. 브라우저 확장에 저장하지 않음 |
+| 외부 PR | 디스패치 워크플로엔 PR 트리거가 없음. 스케줄러는 포크 PR을 무시. Guard는 비밀 없이 실행, 포크의 `harness/*` 브랜치 거부 |
+| AI 세션의 경계 | `harness/*` PR이 `.harness/`·`.github/`를 바꾸면 Guard 실패. 큐·정책은 사용자 PR로만 변경 |
+| 신뢰되지 않은 데이터 | `/fire` 텍스트엔 큐의 작업 정의와 실패한 체크 **이름**만. CI 로그·PR 코멘트·이슈 본문은 넣지 않음. 세션 프롬프트가 그 외 텍스트를 데이터로 취급하도록 명시 |
+| Claude 자격증명 | 로그인 토큰·쿠키·세션 정보 수집·재사용 금지(공식 고지 준수) |
+
+## 4. 사용자가 해야 하는 설정 (한 번)
+
+1. claude.ai/code/routines에서 예약 작업 생성: 저장소 `oyueo-mm/AgentDock`, 프롬프트는 [routine-prompt.md](routine-prompt.md), 트리거는 **API만**. 생성 후 Fire URL과 토큰 복사.
+2. 저장소 Settings → Secrets and variables → Actions:
+   - Secrets: `HARNESS_ROUTINE_FIRE_URL`, `HARNESS_ROUTINE_TOKEN`
+   - Variables: `HARNESS_LIVE=true` (끄려면 삭제)
+3. claude.ai 설정에서 추가 사용 크레딧(usage credits)이 꺼져 있는지 확인.
+4. 첫 작업을 `.harness/queue.json`에 넣고 `config.json`을 `enabled: true`, `mode: "live"`로 바꾸는 PR 병합. 그 전까지는 Dry Run 요약만 Actions에 표시된다.
+5. (권장) main 브랜치 보호의 필수 체크에 `check`(확장 CI)와 `guard`(Harness Guard) 추가.
+
+## 5. 아직 실사용 검증 안 된 것
+
+`/fire` 실제 호출과 응답, 예약 작업 세션이 지정 브랜치에 푸시하는지, GitHub API 실제 수집, 병합 sha 가드 동작. 가상 검증 결과는 [verification.md](verification.md).

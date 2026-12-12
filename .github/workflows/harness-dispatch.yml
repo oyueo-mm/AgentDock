@@ -1,0 +1,151 @@
+# Cloud-plane scheduler. GitHub is the source of truth; the AI never decides what runs next.
+# - plan job: read-only GITHUB_TOKEN, computes the next task deterministically, writes a Dry Run summary.
+# - dispatch job: only when .harness/config.json mode=live AND repo variable HARNESS_LIVE=true AND
+#   the fire secrets exist. Claims atomically (git ref create), then fires the Claude Code scheduled task.
+# No pull_request triggers: fork PRs can never reach secrets or write permissions here.
+name: Harness Dispatch
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: harness-dispatch
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.repository == 'oyueo-mm/AgentDock'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      live: ${{ steps.plan.outputs.live }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/harness/package-lock.json
+      - run: npm ci && npm run build:cli
+        working-directory: packages/harness
+      - name: Collect GitHub facts (read-only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HARNESS_STOP: ${{ vars.HARNESS_STOP }}
+        run: node packages/harness/dist/harness-cli.mjs collect --config .harness/config.json > facts.json
+      - name: Plan
+        id: plan
+        env:
+          LIVE_FLAG: ${{ vars.HARNESS_LIVE == 'true' && '--live' || '' }}
+        run: |
+          set -euo pipefail
+          node packages/harness/dist/harness-cli.mjs plan --config .harness/config.json --queue .harness/queue.json \
+            --facts facts.json --out decision.json --summary summary.md $LIVE_FLAG
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "action=$(jq -r .decision.action decision.json)" >> "$GITHUB_OUTPUT"
+          echo "live=$(jq -r .live decision.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: harness-decision
+          path: decision.json
+          retention-days: 7
+
+  merge:
+    needs: plan
+    if: needs.plan.outputs.action == 'merge' && needs.plan.outputs.live == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # merge
+      pull-requests: write   # merge
+      actions: write         # re-run this workflow (GITHUB_TOKEN merges don't emit push events)
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: harness-decision
+      - name: Merge exactly the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          pr=$(jq -r .decision.pr decision.json)
+          sha=$(jq -r .decision.headSha decision.json)
+          # sha guard: GitHub refuses if the head moved since verification (409). Branch protection still applies.
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$pr/merge" -f sha="$sha" -f merge_method=squash > /dev/null
+          echo "merged #$pr @ $sha" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run harness-dispatch.yml --ref main -R "$GITHUB_REPOSITORY"
+
+  dispatch:
+    needs: plan
+    if: (needs.plan.outputs.action == 'start' || needs.plan.outputs.action == 'fix') && needs.plan.outputs.live == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # claim: create commit + branch ref
+      statuses: write   # fix round marker on the PR head commit
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: harness-decision
+      - name: Check fire secrets
+        env:
+          FIRE_URL: ${{ secrets.HARNESS_ROUTINE_FIRE_URL }}
+          FIRE_TOKEN: ${{ secrets.HARNESS_ROUTINE_TOKEN }}
+        run: |
+          if [ -z "$FIRE_URL" ] || [ -z "$FIRE_TOKEN" ]; then
+            echo "::warning::HARNESS_ROUTINE_FIRE_URL / HARNESS_ROUTINE_TOKEN not set; nothing dispatched"; exit 1
+          fi
+      - name: Claim (atomic)
+        id: claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          action=$(jq -r .decision.action decision.json)
+          branch=$(jq -r .decision.branch decision.json)
+          if [ "$action" = start ]; then
+            base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$base" --jq .tree.sha)
+            c=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" -f message="harness: claim $branch" -f tree="$tree" -f "parents[]=$base" --jq .sha)
+            # 422 if the ref already exists → another run claimed it → fail closed.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$c" > /dev/null
+          else
+            sha=$(jq -r .decision.headSha decision.json)
+            round=$(jq -r .decision.round decision.json)
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=success -f context=harness/dispatch \
+              -f description="fix round $round dispatched" > /dev/null
+          fi
+          echo "action=$action" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+      - name: Fire Claude Code scheduled task
+        env:
+          FIRE_URL: ${{ secrets.HARNESS_ROUTINE_FIRE_URL }}
+          FIRE_TOKEN: ${{ secrets.HARNESS_ROUTINE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          ACTION: ${{ steps.claim.outputs.action }}
+          BRANCH: ${{ steps.claim.outputs.branch }}
+        run: |
+          set -euo pipefail
+          jq -n --rawfile t <(jq -r .payload decision.json) '{text: $t}' > body.json
+          code=$(curl -sS -o resp.json -w '%{http_code}' -X POST "$FIRE_URL" \
+            -H "Authorization: Bearer $FIRE_TOKEN" \
+            -H "anthropic-beta: experimental-cc-routine-2026-04-01" \
+            -H "anthropic-version: 2023-06-01" \
+            -H "Content-Type: application/json" \
+            --data @body.json || echo 000)
+          if [ "$code" != 200 ] && [ "$code" != 201 ]; then
+            echo "::error::fire failed (HTTP $code)"
+            # roll back a fresh claim so the attempt is not wasted
+            if [ "$ACTION" = start ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" || true; fi
+            exit 1
+          fi
+          echo "session: $(jq -r '.claude_code_session_url // "?"' resp.json)" >> "$GITHUB_STEP_SUMMARY"

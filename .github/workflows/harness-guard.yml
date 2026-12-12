@@ -1,0 +1,30 @@
+# Required-check candidate. Runs on every PR with no secrets and read-only token.
+# For harness claim branches (harness/<task>/a<n>) it enforces the automation boundary:
+# the AI session may not change harness policy, the queue, or workflows.
+name: Harness Guard
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Boundary check for harness branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "$HEAD_REF" in harness/*) ;; *) echo "not a harness branch: nothing to guard"; exit 0;; esac
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::harness/* branches from forks are not allowed"; exit 1
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
+          bad=$(printf '%s\n' "$files" | grep -E '^(\.harness/|\.github/)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::harness tasks may not modify policy or workflows:"; printf '%s\n' "$bad"; exit 1
+          fi
+          echo "ok: $(printf '%s\n' "$files" | wc -l) files, none in .harness/ or .github/"

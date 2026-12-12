@@ -1,0 +1,11 @@
+{
+  "_comment": "Copy an entry into .harness/queue.json tasks[]. requiredChecks are GitHub check-run (job) names on the PR head commit.",
+  "id": "example-feature",
+  "title": "짧은 작업 제목",
+  "goal": "무엇을 왜 바꾸는지 2~3문장",
+  "acceptance": ["관찰 가능한 완료 조건 1", "테스트로 확인되는 조건 2"],
+  "deps": [],
+  "resources": ["area:sidepanel"],
+  "risk": "low",
+  "requiredChecks": ["check", "guard"]
+}

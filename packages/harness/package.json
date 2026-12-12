@@ -7,9 +7,12 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test && npm run build:cli",
+    "build:cli": "esbuild src/github/cli.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/harness-cli.mjs"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.0",
     "vitest": "^5.1.2"
   }

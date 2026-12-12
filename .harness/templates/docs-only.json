@@ -1,0 +1,11 @@
+{
+  "_comment": "Docs/config-only task: Preview and browser verification steps are skipped, guard still required.",
+  "id": "example-docs",
+  "title": "문서 갱신",
+  "goal": "…",
+  "acceptance": ["링크 깨짐 없음"],
+  "deps": [],
+  "resources": ["area:docs"],
+  "risk": "low",
+  "requiredChecks": ["guard"]
+}
