@@ -10,5 +10,6 @@
 | `scripting` | 설치/업데이트 직후 이미 열린 claude.ai/code 탭에 감지 스크립트 주입 |
 | 호스트 `https://claude.ai/*` | 콘텐츠 스크립트(`/code*`에만 주입), claude.ai 탭 URL 조회 |
 
+- 업데이트 확인은 GitHub API가 CORS를 허용하므로 **추가 호스트 권한 없이** 수행한다(설치 경고 늘지 않음).
 - 사용하지 않음: `tabs`, `<all_urls>`, `history`, `cookies`, `webRequest`, `debugger`.
 - 확대 절차: 사용자 승인 → `scripts/check-permissions.mjs` 허용목록과 이 문서를 같은 PR에서 수정. ChatGPT/Codex 연동 시 해당 호스트는 `optional_host_permissions`로 사용자가 켤 때만 요청하는 방식 우선.

@@ -125,6 +125,7 @@ async function load() {
   renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
   renderPause();
+  renderUpdate((await chrome.storage.local.get('update')).update as UpdateView | undefined);
   const usage = r.state.usage;
   $('usage').hidden = !usage;
   if (usage) $('usage').textContent = `${usage.label} (${ago(usage.at)} 확인)`;
@@ -152,6 +153,19 @@ function pauseUntil(v: string): number {
   return now.getTime() + Number(v) * 60_000;
 }
 
+interface UpdateView { current: string; latest: { version: string; url: string } | null; available: boolean; checkedAt: number; error: string | null }
+
+function renderUpdate(u: UpdateView | undefined) {
+  $('version').textContent = `v${chrome.runtime.getManifest().version}`;
+  if (!u) { $('updateStatus').textContent = '업데이트 확인 전'; $('updateBar').hidden = true; return; }
+  $('updateStatus').textContent = u.error ? `확인 실패 (${ago(u.checkedAt)})` : u.available ? `새 버전 ${u.latest?.version}` : `최신 버전 (${ago(u.checkedAt)} 확인)`;
+  $('updateBar').hidden = !u.available;
+  if (u.available && u.latest) {
+    $('updateTitle').textContent = `AgentDock ${u.latest.version} 업데이트 가능 (현재 ${u.current})`;
+    ($('updateLink') as HTMLAnchorElement).href = u.latest.url;
+  }
+}
+
 let renderedSettings = false;
 async function init() {
   await load();
@@ -166,6 +180,7 @@ async function init() {
     void chrome.storage.local.set({ settings });
   }));
   $('resume').onclick = () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); };
+  $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
   chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') void load(); });

@@ -17,6 +17,11 @@
 <div id="pauseMenu" class="pausemenu" hidden>
   <button data-pause="30">30분</button><button data-pause="60">1시간</button><button data-pause="180">3시간</button><button data-pause="tomorrow">내일 아침까지</button>
 </div>
+<div id="updateBar" class="update" hidden>
+  <strong id="updateTitle"></strong>
+  <div class="muted">ZIP을 받아 기존 폴더에 덮어쓰고 확장 페이지에서 새로고침(↻). 설정·기록은 유지됩니다.</div>
+  <a id="updateLink" target="_blank" rel="noopener noreferrer">릴리스 페이지 열기</a>
+</div>
 <main>
   <p id="usage" class="usage muted" hidden></p>
   <ul id="sessions" class="sessions"></ul>
@@ -61,6 +66,7 @@
     <button id="copyDiag">진단 정보 복사</button>
     <pre id="diag"></pre>
   </details>
+  <p class="version muted"><span id="version"></span> · <span id="updateStatus"></span> <button id="checkUpdate" class="ghost">업데이트 확인</button></p>
 </main>
 <script src="sidepanel.js"></script>
 </body>
