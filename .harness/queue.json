@@ -28,14 +28,13 @@
     {
       "id": "harness-payload-tests",
       "title": "하네스 실행 요청(payload)·요약 단위 테스트 보강",
-      "goal": "packages/harness/src/github/payload.ts의 buildFirePayload와 renderSummary 경계 사례를 검증하는 단위 테스트를 추가한다. 연속 실행 실험의 1번 작업이며 자동 수정(fix) 라운드도 함께 검증한다. 실험 절차: action이 start인 실행에서는 테스트 파일에 이름이 'HARNESS-FAULT-INJECTION'으로 시작하는 의도적으로 실패하는 테스트 1개를 함께 넣어 PR을 열고 끝낸다(큐가 지시한 실험이므로 커밋 전 검사 통과 규칙의 예외). action이 fix인 실행에서는 그 테스트만 제거해 검사를 통과시킨다. 소스 동작은 바꾸지 않는다.",
+      "goal": "packages/harness/src/github/payload.ts의 buildFirePayload와 renderSummary 경계 사례를 검증하는 단위 테스트를 추가한다. 연속 실행 실험의 1번 작업이다. 소스 동작은 바꾸지 않는다.",
       "acceptance": [
         "packages/harness/tests/payload.test.ts 파일만 새로 추가한다",
         "buildFirePayload: none·merge 결정은 null, 큐에 없는 작업은 예외",
         "buildFirePayload: start는 attempt, fix는 pr·headSha·failingChecks·round, review는 pr·headSha·reviewRefPass·reviewRefFail을 담는다",
         "buildFirePayload: autoMergeAllowed는 supervised이거나 kind가 정책 밖이면 false",
         "renderSummary: Dry Run/LIVE 제목, 표의 '|' 이스케이프, notices가 있을 때만 '확인 필요' 절",
-        "최종 커밋에 'HARNESS-FAULT-INJECTION' 테스트가 남아 있지 않다",
         "packages/harness에서 npm run check 통과"
       ],
       "deps": [],
