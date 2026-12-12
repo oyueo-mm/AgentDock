@@ -123,10 +123,11 @@ await step('thread page + its project in sidebar => one completion alert', async
   const tk = 'claude-code-web:/code/project/chan_fakeA?thread=t1';
   const pk = 'claude-code-web:/code/project/chan_fakeA';
   await waitFor('thread seen', async () => (await state()).sessions[tk]);
-  // Wait out the earlier project completion's window so only this pair is measured.
+  // Let the earlier project alert age out of the 15s cross-key window (no racy storage writes).
   const s0 = await state();
-  const groupT = s0.lastAlertAt[`${pk}|completed`] ?? 0;
-  if (Date.now() - groupT < 90_000) await sw.evaluate((g) => chrome.storage.local.get('state').then((r) => { r.state.lastAlertAt[g] = 0; return chrome.storage.local.set({ state: r.state }); }), `${pk}|completed`);
+  const lastGroup = s0.lastAlertAt[`${pk}|completed`] ?? 0;
+  const wait = 15_500 - (Date.now() - lastGroup);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   await tp.evaluate(() => { window.fake.working(true); window.fake.project('실행 중'); });
   await waitFor('both working', async () => { const s = await state(); return s.sessions[tk]?.state === 'working' && s.sessions[pk]?.state === 'working'; });
   await new Promise((r) => setTimeout(r, 1100));

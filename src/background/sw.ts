@@ -24,10 +24,12 @@ const TITLE: Record<NotifyState, string> = {
  * A thread page (…/project/chan_X?thread=T) and the sidebar entry for its project
  * (…/project/chan_X) describe the same event from two keys. Collapse alerts of the
  * same kind for one project within a short window. Trade-off: two different threads
- * of one project finishing within the window produce one alert (the panel still
+ * of one project finishing within 15s of each other produce one alert (the panel still
  * shows both states).
  */
-const CROSS_KEY_WINDOW_MS = 90_000;
+// Both paths report one event within seconds (each has a ~3s confirm delay). Keep the window short so
+// an older alert on the other key can never swallow a genuinely new event.
+const CROSS_KEY_WINDOW_MS = 15_000;
 
 function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord | null {
   const group = alertGroup(session.sessionKey, state);
