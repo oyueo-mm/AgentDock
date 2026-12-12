@@ -24,3 +24,5 @@ jobs:
       - run: npm run typecheck
       - name: Virtual scenario tests (no network, no real services)
         run: npm test
+      - name: No leftover fault-injection tests (harness fix-loop experiment)
+        run: "! grep -rn 'HARNESS-FAULT-INJECTION' tests src"

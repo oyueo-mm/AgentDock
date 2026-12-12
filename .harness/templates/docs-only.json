@@ -1,11 +1,21 @@
 {
-  "_comment": "Docs/config-only task: Preview and browser verification steps are skipped, guard still required.",
+  "_comment": "Docs/config-only task: Preview and browser verification steps are skipped, guard still required. kind docs/tests/improvement + allowedPaths make it auto-merge eligible under an autonomous config.",
   "id": "example-docs",
   "title": "문서 갱신",
   "goal": "…",
-  "acceptance": ["링크 깨짐 없음"],
+  "acceptance": [
+    "링크 깨짐 없음"
+  ],
   "deps": [],
-  "resources": ["area:docs"],
+  "resources": [
+    "area:docs"
+  ],
   "risk": "low",
-  "requiredChecks": ["guard"]
+  "requiredChecks": [
+    "guard"
+  ],
+  "kind": "docs",
+  "allowedPaths": [
+    "docs/"
+  ]
 }

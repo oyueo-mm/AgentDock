@@ -1,4 +1,5 @@
 import { topoSort } from '../dag.js';
+import { checkScope } from './scope.js';
 import type {
   CommitFact,
   Decision,
@@ -42,7 +43,7 @@ export function branchFor(cfg: HarnessConfig, taskId: string, attempt: number): 
   return `${cfg.branchPrefix}${taskId}/a${attempt}`;
 }
 
-function parseBranch(cfg: HarnessConfig, name: string): { taskId: string; attempt: number } | null {
+export function parseBranch(cfg: HarnessConfig, name: string): { taskId: string; attempt: number } | null {
   if (!name.startsWith(cfg.branchPrefix)) return null;
   const m = /^([a-z0-9][a-z0-9-]{0,47})\/a([1-9][0-9]{0,3})$/.exec(name.slice(cfg.branchPrefix.length));
   return m ? { taskId: m[1]!, attempt: Number(m[2]) } : null;
@@ -73,10 +74,22 @@ interface Attempt {
   pr: PullFact | null;
 }
 
+/** Auto-merge needs: autonomous, allowed risk, allowed task kind, and a declared path scope (enforced by Guard). */
+export function autoMergeEligible(t: QueueTask, cfg: HarnessConfig): boolean {
+  return (
+    cfg.automation === 'autonomous' &&
+    cfg.autoMergeRisks.includes(t.risk) &&
+    t.kind !== undefined &&
+    (cfg.autoMergeKinds ?? []).includes(t.kind) &&
+    (t.allowedPaths?.length ?? 0) > 0 &&
+    t.requiredChecks.includes('guard')
+  );
+}
+
 function needsApproval(t: QueueTask, cfg: HarnessConfig): boolean {
   if (t.approved) return false;
-  if (t.risk === 'critical') return true;
-  return cfg.automation === 'supervised' && t.risk === 'high';
+  // autonomous only widens what may be MERGED automatically; starting high/critical work always needs approval
+  return t.risk === 'critical' || t.risk === 'high';
 }
 
 export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): TaskStatus[] {
@@ -116,6 +129,8 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
       headSha: null,
       fixRounds: 0,
       failingChecks: [],
+      needsReview: false,
+      prOpen: false,
     };
     let live: TaskStatus['state'] | null = null;
     for (const a of list) {
@@ -136,23 +151,55 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
         const head = pr.commits.at(-1);
         const v = verdict(head, t.requiredChecks);
         const fixRounds = pr.commits.filter((c) => c.dispatchedAt !== null).length;
-        Object.assign(st, { pr: pr.number, branch: a.branch, headSha: head?.sha ?? null, fixRounds });
-        if (v.kind === 'pass') {
-          live = 'awaiting_merge';
-          st.reason = `PR #${pr.number} verified, waiting for merge`;
+        Object.assign(st, { pr: pr.number, branch: a.branch, headSha: head?.sha ?? null, fixRounds, prOpen: true });
+        // Trusted scope check (base-branch code over collected file list). A workflow-file change in the PR
+        // could fake the Guard check, so the plan job re-checks the boundary itself.
+        const scope = pr.files ? checkScope(pr.files, t, cfg) : null;
+        if (scope && !scope.ok) {
+          live = 'failed';
+          st.reason = `PR #${pr.number} changes files outside its scope: ${scope.violations.map((x) => x.path).join(', ')}`;
+          continue;
+        }
+        if (head?.mergeFailedAt) {
+          live = 'unknown';
+          st.reason = `auto-merge of ${head.sha.slice(0, 7)} failed; user action needed`;
+          continue;
+        }
+        // Only verdicts for a review the workflow actually dispatched on this exact head count.
+        const review = head?.reviewDispatchedAt
+          ? (facts.reviews ?? []).find((r) => r.taskId === t.id && r.sha === head.sha)
+          : undefined;
+        // A review "fail" on the head commit is treated like a failing required check.
+        const failing = v.kind === 'fail' ? v.failing : review?.verdict === 'fail' && v.kind === 'pass' ? ['review'] : null;
+        if (failing) {
+          if (head?.dispatchedAt) {
+            live = 'running';
+            st.reason = `fix round ${fixRounds} in progress on #${pr.number}`;
+          } else if (fixRounds >= cfg.maxFixRounds) {
+            live = 'failed';
+            st.reason = `PR #${pr.number} still failing after ${fixRounds} fix rounds`;
+          } else {
+            live = 'needs_fix';
+            st.failingChecks = failing;
+            st.reason = `PR #${pr.number} failing: ${failing.join(',')}`;
+          }
         } else if (v.kind === 'pending') {
           live = 'verifying';
           st.reason = `PR #${pr.number} checks pending`;
-        } else if (head?.dispatchedAt) {
-          live = 'running';
-          st.reason = `fix round ${fixRounds} in progress on #${pr.number}`;
-        } else if (fixRounds >= cfg.maxFixRounds) {
-          live = 'failed';
-          st.reason = `PR #${pr.number} still failing after ${fixRounds} fix rounds`;
+        } else if (autoMergeEligible(t, cfg) && !scope) {
+          live = 'unknown';
+          st.reason = `PR #${pr.number} changed files were not collected; cannot auto-merge`;
+        } else if (!autoMergeEligible(t, cfg) || cfg.requireReview === false || review?.verdict === 'pass') {
+          live = 'awaiting_merge';
+          st.reason = review ? `PR #${pr.number} checks + independent review passed` : `PR #${pr.number} verified, waiting for merge`;
+        } else if (head?.reviewDispatchedAt) {
+          const age = now - Date.parse(head.reviewDispatchedAt);
+          live = age < cfg.claimLeaseHours * 3600_000 ? 'reviewing' : 'unknown';
+          st.reason = live === 'reviewing' ? `independent review in progress on ${head.sha.slice(0, 7)}` : `review on ${head.sha.slice(0, 7)} produced no verdict`;
         } else {
-          live = 'needs_fix';
-          st.failingChecks = v.failing;
-          st.reason = `PR #${pr.number} failing: ${v.failing.join(',')}`;
+          live = 'verifying';
+          st.needsReview = true;
+          st.reason = `PR #${pr.number} checks passed, independent review needed`;
         }
         continue;
       }
@@ -214,7 +261,10 @@ export function countDispatches(cfg: HarnessConfig, facts: GitHubFacts): number 
   let fixes = 0;
   for (const pr of facts.pulls) {
     if (!pr.sameRepo || !parseBranch(cfg, pr.headRef)) continue;
-    for (const c of pr.commits) if (c.dispatchedAt && Date.parse(c.dispatchedAt) >= since) fixes++;
+    for (const c of pr.commits) {
+      if (c.dispatchedAt && Date.parse(c.dispatchedAt) >= since) fixes++;
+      if (c.reviewDispatchedAt && Date.parse(c.reviewDispatchedAt) >= since) fixes++;
+    }
   }
   return claims.size + fixes;
 }
@@ -235,7 +285,7 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): 
   const taskById = new Map(queue.tasks.map((t) => [t.id, t]));
   for (const s of statuses) {
     if (s.state !== 'awaiting_merge') continue;
-    if (cfg.automation === 'autonomous' && cfg.autoMergeRisks.includes(taskById.get(s.id)!.risk)) {
+    if (autoMergeEligible(taskById.get(s.id)!, cfg)) {
       return result({ action: 'merge', taskId: s.id, pr: s.pr!, branch: s.branch!, headSha: s.headSha! });
     }
     notices.push(`${s.id}: PR #${s.pr} 검증 통과, 사용자 병합 대기 (자동 병합 정책 밖)`);
@@ -258,8 +308,13 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): 
     });
   }
 
-  const ACTIVE = new Set(['running', 'verifying', 'needs_fix', 'awaiting_merge']);
-  const active = statuses.filter((s) => ACTIVE.has(s.state));
+  const review = statuses.find((s) => s.needsReview);
+  if (review) {
+    return result({ action: 'review', taskId: review.id, pr: review.pr!, branch: review.branch!, headSha: review.headSha! });
+  }
+
+  const ACTIVE = new Set(['running', 'verifying', 'reviewing', 'needs_fix', 'awaiting_merge']);
+  const active = statuses.filter((s) => ACTIVE.has(s.state) || s.prOpen);
   if (active.length >= cfg.maxActiveTasks) {
     return result({ action: 'none', reason: `max active tasks ${cfg.maxActiveTasks} (${active.map((s) => s.id).join(',')})` });
   }
