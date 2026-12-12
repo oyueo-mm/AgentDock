@@ -3,7 +3,7 @@
   "name": "AgentDock",
   "short_name": "AgentDock",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA11SJibg22QXwiZVT0ar2GBC1BlppTP8kIhIokFXn6olevu+04alEo+yqs8JtXgQlUTfAU0J9Q0Aq6FupmuTfhWgnZsNzGIUP19Bsi0IFIkcZ296Y4TwoZGXSfRnTMh0Dgdlf3XyuHR6UR1Fn84h8T2ypF6dzxAm06Renzo6kFHWr/MOtfYO8h0sj5hMUpfjN/5HdwDgh7ZbgnTQ46qtY7LjP1GzauvG5px9KXDJg05GfZAdHovRju3jSJoiWIfVT23pfrCdLpS3Y7RGr4ECKkBJ0cews1+aBXWCQz5MFc8/8PYG6ZhcGTsst50YUHSUDCJMSo0ZPMJHyrlSN8eHLAwIDAQAB",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Claude Code 웹 세션의 완료·승인 요청을 감지해 알림과 효과음으로 알려줍니다.",
   "minimum_chrome_version": "116",
   "icons": {
