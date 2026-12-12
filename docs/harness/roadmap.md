@@ -13,6 +13,9 @@
 - ⬜ Executor: `claude-web-handoff`(Assisted) 하나만. 권한 확대 없음
 
 ## P2 — 감독형 자동화
+- ✅ 클라우드 평면 스케줄러(GitHub 상태 기반, 결정론): 다음 작업 선택, 원자적 선점, 증거 기반 완료·병합 판정, 수정 라운드, 일일 디스패치 상한, 긴급 정지 (가상 검증)
+- ✅ `Harness Dispatch` 워크플로(기본 Dry Run) · `Harness Guard`(정책·워크플로 변경 차단) · `.harness/` 큐·템플릿 · 예약 작업 프롬프트
+- 🔎 실사용: 예약 작업 생성·비밀 등록 후 `/fire` 1회 시험 (사용자 설정 필요)
 - ⬜ 워크플로/설정 화면(사이드 패널과 분리): 모드, 한도, 승인 목록, 실행 기록, Dry Run, 긴급 정지
 - ⬜ 첫 자동화 활성화 시 범위·한도 확인 화면(confirmAutomation)
 - ⬜ GitHub 연동(체크 결과 → `verification.result`, PR 상태) — `api.github.com` 호스트 권한 필요(사용자 승인)
@@ -25,7 +28,7 @@
 - ⬜ 선택: Agent SDK / `codex exec` Executor(사용자 API 키, 별도 과금 명시)
 
 ## 사용자 결정이 필요한 항목 (모아서 요청)
-1. P2 호스트 권한 추가: `https://api.github.com/*`, `https://api.anthropic.com/*` (외부 전송 포함).
-2. 예약 작업 API 토큰을 확장에 저장할지, GitHub Actions 비밀로만 둘지.
-3. main 브랜치 보호·필수 체크 설정(병합 게이트의 GitHub 쪽 근거).
-4. CI 자동화 인증 방식: API 키(별도 과금) vs `claude setup-token` 구독 토큰(개인 저장소 한정).
+1. 예약 작업 생성 + Actions 비밀(`HARNESS_ROUTINE_FIRE_URL`, `HARNESS_ROUTINE_TOKEN`)·변수(`HARNESS_LIVE`) 등록 — 절차는 [hybrid-harness.md §4](hybrid-harness.md). 결정됨(2026-12-12): 토큰은 확장이 아니라 Actions Secrets에 둔다.
+2. main 브랜치 보호 필수 체크에 `guard` 추가(확장 스레드가 `check`와 함께 요청 중).
+3. 확장 P2의 GitHub 상태 표시용 호스트 권한 `https://api.github.com/*` (읽기 전용) — 필요해질 때 요청.
+4. 별도 과금 경로(API 키, 추가 사용 크레딧)는 명시 승인 전까지 비활성.

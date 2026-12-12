@@ -4,3 +4,7 @@ export * from './dag.js';
 export * from './guards.js';
 export { WorkflowEngine, PolicyError, DEFAULT_LIMITS } from './engine.js';
 export type { EngineOptions, TickResult, EmergencyStopReport } from './engine.js';
+export * from './github/types.js';
+export { schedule, deriveStatuses, validateQueue, verdict, branchFor, countDispatches, QueueError } from './github/scheduler.js';
+export { buildFirePayload, renderSummary } from './github/payload.js';
+export { collectFacts } from './github/collect.js';
