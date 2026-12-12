@@ -10,7 +10,7 @@
 3. CI 쪽 자동 실행은 **Claude Code GitHub Action**(API 키 또는 `claude setup-token` 구독 토큰)과 **Codex `codex exec` / Codex GitHub Action**(CI는 API 키 권장)이 공식 경로다. 둘 다 GitHub Actions 분 + 모델 사용량(API 종량 또는 구독)이 든다.
 4. **Agent SDK로 제품/서비스를 만들면 API 키 인증이 원칙**이다. 제3자 앱이 Free/Pro/Max 자격증명을 대신 쓰거나 claude.ai 로그인/세션 토큰을 수집·중계하는 것은 금지된다. → AgentDock은 Claude 자격증명을 수집·저장하지 않는다. Agent SDK 기반 Executor는 "API 키 별도 과금" 기능으로만 표시한다.
 5. 독립 검증은 Anthropic 연구 모두에서 효과가 컸다(Planner–Generator–Evaluator, Playwright 기반 평가자, 거의 완벽한 테스트 오라클). 하지만 비용이 크다(아래 수치). 모델이 혼자 안정적으로 하는 작업엔 Evaluator를 생략할 수 있게 설계한다.
-6. 따라서 권장 구조는 **하이브리드**: 확장 프로그램 = 제어판(상태·승인·예산·긴급 정지·결정론적 스케줄러), GitHub(Actions·필수 체크) + 예약 작업 = 브라우저가 꺼져도 도는 실행 평면.
+6. 따라서 권장 구조는 **하이브리드**: 확장 프로그램 = 제어판(상태·승인·예산·긴급 정지·결정론적 스케줄러), GitHub(Actions·필수 체크) + 예약 작업 = 브라우저가 꺼져도 도는 실행 평면. 구체안은 [hybrid-harness.md](hybrid-harness.md) (2026-12-12 갱신: API 트리거를 주 경로로, GitHub 트리거·정기 실행은 보조/미사용).
 
 ## 2. 연구 자료
 

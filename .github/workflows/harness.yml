@@ -1,14 +1,14 @@
 name: Harness
 on:
   pull_request:
-    paths: ['packages/harness/**', '.github/workflows/harness.yml']
+    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**']
   push:
     branches: [main]
-    paths: ['packages/harness/**', '.github/workflows/harness.yml']
+    paths: ['packages/harness/**', '.github/workflows/harness*.yml', '.harness/**']
 permissions:
   contents: read
 jobs:
-  check:
+  harness:
     runs-on: ubuntu-latest
     defaults:
       run:

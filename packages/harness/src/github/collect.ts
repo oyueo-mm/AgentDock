@@ -1,0 +1,80 @@
+import type { BranchFact, CommitFact, GitHubFacts, PullFact } from './types.js';
+
+/**
+ * Read-only GitHub REST collector (needs only contents/pull-requests/checks/statuses: read).
+ * Uses the workflow's GITHUB_TOKEN; no Claude credentials are involved.
+ */
+export interface CollectOptions {
+  repo: string; // owner/name
+  token: string;
+  branchPrefix: string;
+  baseBranch: string;
+  now?: Date;
+  fetchImpl?: typeof fetch;
+  apiBase?: string;
+}
+
+export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
+  const f = o.fetchImpl ?? fetch;
+  const api = o.apiBase ?? 'https://api.github.com';
+  const get = async <T>(path: string, allow404 = false): Promise<T | null> => {
+    const res = await f(`${api}${path}`, {
+      headers: { authorization: `Bearer ${o.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
+    });
+    if (allow404 && res.status === 404) return null;
+    if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
+    return (await res.json()) as T;
+  };
+  const r = `/repos/${o.repo}`;
+
+  const refs = (await get<{ ref: string; object: { sha: string } }[]>(`${r}/git/matching-refs/heads/${o.branchPrefix}`)) ?? [];
+  const branches: BranchFact[] = [];
+  for (const ref of refs) {
+    const c = await get<{ commit: { committer: { date: string } } }>(`${r}/commits/${ref.object.sha}`);
+    branches.push({ name: ref.ref.replace(/^refs\/heads\//, ''), sha: ref.object.sha, date: c!.commit.committer.date });
+  }
+
+  type Pull = {
+    number: number;
+    state: 'open' | 'closed';
+    merged_at: string | null;
+    created_at: string;
+    head: { ref: string; repo: { full_name: string } | null };
+  };
+  const pulls: PullFact[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const batch = (await get<Pull[]>(`${r}/pulls?state=all&base=${encodeURIComponent(o.baseBranch)}&per_page=100&page=${page}`))!;
+    for (const p of batch) {
+      if (!p.head.ref.startsWith(o.branchPrefix)) continue;
+      const sameRepo = p.head.repo?.full_name === o.repo;
+      const commits: CommitFact[] = [];
+      if (sameRepo) {
+        const cs = (await get<{ sha: string }[]>(`${r}/pulls/${p.number}/commits?per_page=100`))!;
+        for (const c of cs) commits.push(await commitFact(get, r, c.sha));
+      }
+      pulls.push({ number: p.number, state: p.state, merged: p.merged_at !== null, headRef: p.head.ref, sameRepo, createdAt: p.created_at, commits });
+    }
+    if (batch.length < 100) break;
+  }
+
+  const stopFile = await get(`${r}/contents/.harness/STOP?ref=${encodeURIComponent(o.baseBranch)}`, true);
+  return { now: (o.now ?? new Date()).toISOString(), stop: stopFile !== null, branches, pulls };
+}
+
+async function commitFact(
+  get: <T>(path: string) => Promise<T | null>,
+  r: string,
+  sha: string,
+): Promise<CommitFact> {
+  const runs = (await get<{ check_runs: { name: string; conclusion: string | null; started_at: string | null }[] }>(
+    `${r}/commits/${sha}/check-runs?per_page=100`,
+  ))!;
+  // newest first so re-runs win in `verdict`
+  const checks = runs.check_runs
+    .slice()
+    .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''))
+    .map((c) => ({ name: c.name, conclusion: c.conclusion }));
+  const statuses = (await get<{ context: string; created_at: string }[]>(`${r}/commits/${sha}/statuses?per_page=100`))!;
+  const dispatched = statuses.find((s) => s.context === 'harness/dispatch');
+  return { sha, checks, dispatchedAt: dispatched?.created_at ?? null };
+}
