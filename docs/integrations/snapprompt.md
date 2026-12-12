@@ -27,3 +27,13 @@ opener.postMessage({ type: 'snapprompt/result', version: 1, project, target, mar
 ## 보안 메모 (독립 검토 반영)
 - origin 검사는 `https://oyueo-mm.github.io` 단위라 같은 계정의 다른 GitHub Pages도 같은 origin입니다. 그래서 AgentDock이 연 창 핸들과, 그 창을 열 때 지정한 프로젝트 토큰이 모두 일치해야만 받습니다.
 - 이미지는 PNG만, 장당 10MB·합계 50MB·최대 20장까지 받습니다. 텍스트는 20,000자에서 자릅니다.
+
+## 확인 응답 `snapprompt/ack` v1 (AgentDock v0.8.0 구현)
+SnapPrompt docs/AGENTDOCK.md 규격을 따릅니다.
+- 보낸 창(`ev.source`)으로 `{ type: 'snapprompt/ack', version: 1, id, ok }`를 targetOrigin `https://oyueo-mm.github.io`로 보냅니다.
+- `ok: true`는 이미지(IndexedDB)와 대기열 항목(`chrome.storage.local`)을 저장하고 **다시 읽어 확인한 뒤에만** 보냅니다.
+- 거부: `format`(PNG 아님, 이미지 항목 이상, id 형식 오류), `unknown-project`(창을 연 프로젝트와 다름), `empty`, `too-large`(20,000자·20장·장당 10MiB·합계 50MiB 초과). 일부만 버리거나 자르지 않고 **전체 거부**합니다.
+- `storage`: 저장이나 확인에 실패하면 쓴 것을 되돌리고 보냅니다. SnapPrompt `REASONS`에 `storage`가 없으면 원문 코드가 표시되므로 SnapPrompt 쪽에 문구 추가를 권장합니다.
+- 같은 `id`를 다시 보내면 다시 저장하지 않고 같은 `ok: true`를 돌려줍니다. 동시에 두 번 와도 한 번만 저장합니다(원장 200건, 7일). 거부되었거나 저장에 실패한 id는 원장에 없으므로 같은 id로 재시도할 수 있습니다.
+- `origin`이 다르면 ACK을 보내지 않습니다(targetOrigin이 고정이라 닿지 않음). AgentDock이 열지 않은 창의 메시지는 무시합니다.
+- `id` 없는 v0.7.0 형식도 계속 받습니다(ACK 없음).

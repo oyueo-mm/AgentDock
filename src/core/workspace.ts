@@ -32,12 +32,20 @@ export interface QueueItem {
   text: string;
   createdAt: number;
   updatedAt: number;
+  /** Number of SnapPrompt images stored locally with this item (IndexedDB, keyed by id). */
+  images?: number;
 }
 
-export function addItem(q: QueueItem[], targetKey: string, text: string, now: number): QueueItem[] {
+export function newItemId(now: number): string {
+  return `q${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function addItem(q: QueueItem[], targetKey: string, text: string, now: number, extra?: { id?: string; images?: number }): QueueItem[] {
   const t = text.trim();
   if (!t) return q;
-  return [...q, { id: `q${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, targetKey, text: t.slice(0, 20_000), createdAt: now, updatedAt: now }];
+  const item: QueueItem = { id: extra?.id ?? newItemId(now), targetKey, text: t.slice(0, 20_000), createdAt: now, updatedAt: now };
+  if (extra?.images) item.images = extra.images;
+  return [...q, item];
 }
 
 export function moveItem(q: QueueItem[], id: string, delta: -1 | 1): QueueItem[] {

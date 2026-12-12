@@ -1,4 +1,5 @@
-import { acceptResult, projectToken, snapPromptUrl, SNAPPROMPT_ORIGIN } from '../../src/core/snapprompt';
+import {
+  LEDGER_MAX, LEDGER_TTL_MS, LIMITS, ledgerAdd, ledgerFind, makeAck, acceptResult, projectToken, snapPromptUrl, SNAPPROMPT_ORIGIN } from '../../src/core/snapprompt';
 
 const P = 'claude-code-web:/code/project/chan_SECRET123';
 
@@ -30,18 +31,49 @@ describe('acceptResult', () => {
     expect(acceptResult({ ...good, project: 'p-unknown1' }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'unknown-project' });
     expect(acceptResult({ ...good, markdown: '  ' }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'empty' });
   });
-  it('drops non-PNG blobs', () => {
-    const r = acceptResult({ ...good, images: [{ name: 'x', png: new Blob(['<svg/>'], { type: 'image/svg+xml' }) }] }, SNAPPROMPT_ORIGIN, tokens);
-    expect(r.ok && r.result.images).toEqual([]);
-  });
-  it('caps image count/size, truncates text, falls back target, rejects null', () => {
-    const many = Array.from({ length: 25 }, (_, i) => ({ name: String(i), png }));
-    const big = new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: 'image/png' });
-    const r = acceptResult({ ...good, images: [...many, { name: 'big', png: big }], markdown: 'a'.repeat(30_000), target: 'zzz', composite: big }, SNAPPROMPT_ORIGIN, tokens);
-    expect(r.ok && r.result.images).toHaveLength(20);
-    expect(r.ok && r.result.markdown.length).toBe(20_000);
-    expect(r.ok && r.result.target).toBe('other');
-    expect(r.ok && r.result.composite).toBeUndefined();
+  it('refuses the whole message instead of dropping or cutting anything', () => {
+    const svg = new Blob(['<svg/>'], { type: 'image/svg+xml' });
+    const big = new Blob([new Uint8Array(LIMITS.imageBytes + 1)], { type: 'image/png' });
+    const many = Array.from({ length: 21 }, (_, i) => ({ name: String(i), png }));
+    const no = (x: object, reason: string) => expect(acceptResult({ ...good, ...x }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason });
+    no({ images: [{ name: 'x', png: svg }] }, 'format');
+    no({ images: [{ name: 'x', png }, null] }, 'format');
+    no({ images: 'nope' }, 'format');
+    no({ composite: svg }, 'format');
+    no({ images: many }, 'too-large');
+    no({ images: [{ name: 'b', png: big }] }, 'too-large');
+    no({ composite: big }, 'too-large');
+    no({ markdown: 'a'.repeat(LIMITS.text + 1) }, 'too-large');
+    no({ id: 'bad id!' }, 'format');
     expect(acceptResult(null, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'format' });
+  });
+  it('caps the image total across images and composite', () => {
+    const nine = new Blob([new Uint8Array(9 * 1024 * 1024)], { type: 'image/png' });
+    const imgs = Array.from({ length: 5 }, () => ({ name: 'n', png: nine }));
+    expect(acceptResult({ ...good, images: imgs }, SNAPPROMPT_ORIGIN, tokens).ok).toBe(true);
+    expect(acceptResult({ ...good, images: imgs, composite: nine }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'too-large' });
+  });
+  it('keeps the id, falls back unknown targets to other, keeps text as-is at the limit', () => {
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const r = acceptResult({ ...good, id, target: 'zzz', markdown: 'a'.repeat(LIMITS.text) }, SNAPPROMPT_ORIGIN, tokens);
+    expect(r.ok && r.result.id).toBe(id);
+    expect(r.ok && r.result.target).toBe('other');
+    expect(r.ok && r.result.markdown.length).toBe(LIMITS.text);
+  });
+});
+
+describe('ack + ledger', () => {
+  it('builds v1 ACKs', () => {
+    expect(makeAck('x', { ok: true })).toEqual({ type: 'snapprompt/ack', version: 1, id: 'x', ok: true });
+    expect(makeAck('x', { ok: false, reason: 'storage' })).toEqual({ type: 'snapprompt/ack', version: 1, id: 'x', ok: false, reason: 'storage' });
+  });
+  it('remembers stored ids, expires them, and stays bounded', () => {
+    let l = ledgerAdd([], { id: 'a', at: 0, queueId: 'q1' }, 0);
+    expect(ledgerFind(l, 'a', 1000)?.queueId).toBe('q1');
+    expect(ledgerFind(l, 'a', LEDGER_TTL_MS + 1)).toBeUndefined();
+    l = ledgerAdd(l, { id: 'a', at: 5, queueId: 'q2' }, 5);
+    expect(l).toHaveLength(1);
+    for (let i = 0; i < LEDGER_MAX + 10; i++) l = ledgerAdd(l, { id: `i${i}`, at: 10, queueId: 'q' }, 10);
+    expect(l).toHaveLength(LEDGER_MAX);
   });
 });
