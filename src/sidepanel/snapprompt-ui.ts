@@ -60,7 +60,8 @@ async function store(projectKey: string, r: SnapResult): Promise<Outcome> {
     if (r.id) await chrome.storage.local.set({ [LEDGER_KEY]: ledgerAdd(await readLedger(), { id: r.id, at: Date.now(), queueId }, Date.now()) });
     return { ok: true, queueId, label, images: blobs.length, composite: !!r.composite };
   } catch {
-    if (queued) await removeQueueItem(queueId).catch(() => {});
+    // Remove by id even if the save reported failure: a concurrent edit may have kept it in memory.
+    await removeQueueItem(queueId).catch(() => {});
     if (blobs.length) await deleteImages(queueId).catch(() => {});
     return { ok: false, reason: 'storage' };
   }
@@ -111,7 +112,7 @@ export function initSnapPromptUi() {
       reply(source, id, r);
       return;
     }
-    void handle(r.projectKey, r.result).then((o) => {
+    void handle(r.projectKey, r.result).catch((): Outcome => ({ ok: false, reason: 'storage' })).then((o) => {
       if (o.ok) {
         show(o.duplicate
           ? `같은 SnapPrompt 결과가 다시 와서 이미 있는 대기열 항목으로 확인했습니다 ('${o.label}').`

@@ -548,6 +548,10 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await waitFor('deleted', async () => (await getQueue()).length === 3);
   await sp.close(); await panel2.close();
   await sw.evaluate(() => chrome.storage.local.set({ queue: [], snapAckLedger: [] }));
+  const cleanup = await ctx.newPage();
+  await cleanup.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await cleanup.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('agentdock-snap'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
+  await cleanup.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));

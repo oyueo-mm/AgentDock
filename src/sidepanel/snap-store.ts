@@ -68,6 +68,7 @@ export async function pruneImages(keep: Set<string>, now = Date.now()): Promise<
       };
       t.oncomplete = () => resolve(removed);
       t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error ?? new Error('aborted'));
     });
   } finally {
     db.close();
