@@ -1,0 +1,127 @@
+import { projectKeyOf } from './alert-policy';
+import type { SessionRecord, SessionState } from './types';
+
+/** Links a user attaches to a Claude Code project (all optional, user-entered). */
+export interface ProjectLinks {
+  chatgpt?: string;
+  codex?: string;
+  github?: string;
+  preview?: string;
+  production?: string;
+  custom: Array<{ label: string; url: string }>;
+}
+
+export type LinkKind = 'chatgpt' | 'codex' | 'github' | 'preview' | 'production';
+export const LINK_LABEL: Record<LinkKind, string> = { chatgpt: 'ChatGPT', codex: 'Codex', github: 'GitHub', preview: 'Preview', production: 'Production' };
+
+/** Only http(s) URLs are accepted; anything else (javascript:, data:, file:) is rejected. */
+export function safeUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A queued instruction draft, bound to the project it was written for. */
+export interface QueueItem {
+  id: string;
+  /** Project key the draft targets (claude-code-web:/code/project/chan_X or a session key). */
+  targetKey: string;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function addItem(q: QueueItem[], targetKey: string, text: string, now: number): QueueItem[] {
+  const t = text.trim();
+  if (!t) return q;
+  return [...q, { id: `q${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, targetKey, text: t.slice(0, 20_000), createdAt: now, updatedAt: now }];
+}
+
+export function moveItem(q: QueueItem[], id: string, delta: -1 | 1): QueueItem[] {
+  const i = q.findIndex((x) => x.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= q.length) return q;
+  const out = [...q];
+  [out[i], out[j]] = [out[j] as QueueItem, out[i] as QueueItem];
+  return out;
+}
+
+export function itemsFor(q: QueueItem[], key: string): QueueItem[] {
+  const p = projectKeyOf(key);
+  return q.filter((x) => projectKeyOf(x.targetKey) === p);
+}
+
+export type TargetCheck =
+  | { ok: true }
+  | { ok: false; reason: 'no-active-claude-tab' | 'different-project' | 'unknown-target'; activeKey: string | null };
+
+/**
+ * Before the user pastes a draft, compare its target with the Claude tab they are on.
+ * We never guess: an unregistered or unreadable target is reported, not assumed equal.
+ */
+export function checkTarget(item: QueueItem, activeKey: string | null, known: Set<string>): TargetCheck {
+  if (!known.has(projectKeyOf(item.targetKey)) && !known.has(item.targetKey)) return { ok: false, reason: 'unknown-target', activeKey };
+  if (!activeKey) return { ok: false, reason: 'no-active-claude-tab', activeKey };
+  if (projectKeyOf(activeKey) !== projectKeyOf(item.targetKey)) return { ok: false, reason: 'different-project', activeKey };
+  return { ok: true };
+}
+
+export interface Recommendation {
+  sessionKey: string;
+  label: string;
+  why: 'approval' | 'input' | 'error' | 'limit' | 'unseen-completion' | 'ready-for-next';
+  waitingMs: number;
+  queued: number;
+}
+
+const RANK: Record<Recommendation['why'], number> = { approval: 0, input: 0, error: 1, limit: 1, 'unseen-completion': 2, 'ready-for-next': 3 };
+
+/**
+ * "What should I look at now?" (spec §14). Returns nothing when everything is
+ * simply working — no busywork. Unknown/disconnected are never treated as fine,
+ * but they are not recommended either; the panel shows them separately.
+ */
+export function recommend(sessions: SessionRecord[], queue: QueueItem[], now: number, limit = 5): Recommendation[] {
+  const out: Recommendation[] = [];
+  for (const s of sessions) {
+    const queued = itemsFor(queue, s.sessionKey).length;
+    const why = whyFor(s.state, s.acknowledged, queued);
+    if (why) out.push({ sessionKey: s.sessionKey, label: s.label, why, waitingMs: Math.max(0, now - s.stateSince), queued });
+  }
+  out.sort((a, b) => RANK[a.why] - RANK[b.why] || b.waitingMs - a.waitingMs);
+  return out.slice(0, limit);
+}
+
+function whyFor(state: SessionState, acknowledged: boolean, queued: number): Recommendation['why'] | null {
+  switch (state) {
+    case 'needs_approval': return 'approval';
+    case 'needs_input': return 'input';
+    case 'error': return 'error';
+    case 'limit_reached': return 'limit';
+    case 'completed': return !acknowledged ? 'unseen-completion' : queued > 0 ? 'ready-for-next' : null;
+    case 'idle': return queued > 0 ? 'ready-for-next' : null;
+    default: return null;
+  }
+}
+
+/** Command palette: plain substring/initials match over a static list built by the panel. */
+export interface Command { id: string; title: string; hint?: string; run: () => void }
+
+export function filterCommands(cmds: Command[], query: string): Command[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return cmds.slice(0, 30);
+  const scored = cmds
+    .map((c) => {
+      const t = `${c.title} ${c.hint ?? ''}`.toLowerCase();
+      const idx = t.indexOf(q);
+      const words = q.split(/\s+/).filter(Boolean);
+      const all = words.every((w) => t.includes(w));
+      return { c, score: idx === 0 ? 0 : idx > 0 ? 1 : all ? 2 : 99 };
+    })
+    .filter((x) => x.score < 99);
+  scored.sort((a, b) => a.score - b.score);
+  return scored.map((x) => x.c).slice(0, 30);
+}

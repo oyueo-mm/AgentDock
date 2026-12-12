@@ -6,6 +6,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 
 const ext = path.resolve('dist');
 const fixture = await readFile('tests/fixtures/claude-code-fake.html', 'utf8');
@@ -178,6 +179,42 @@ await step('manual update check: newer release shown, no credentials sent', asyn
   await panel.waitForSelector('#updateBar:not([hidden])', { timeout: 3000 });
   await panel.close();
 });
+// Local stand-in for a linked service (tabs opened by the extension bypass Playwright routing).
+const linkServer = http.createServer((_q, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>linked service</title>'); });
+await new Promise((r) => linkServer.listen(0, '127.0.0.1', r));
+const LINK = `http://127.0.0.1:${linkServer.address().port}/c/fake`;
+await step('workspace: link quick-switch reuses its tab, palette runs it, queue drives recommendations', async () => {
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await sw.evaluate(({ k, l }) => chrome.storage.local.set({ links: { [k]: { chatgpt: l, custom: [] } } }), { k: pk, l: LINK });
+  const panel = await ctx.newPage();
+  const extId = new URL(sw.url()).host;
+  await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  const n0 = ctx.pages().length;
+  const opened = ctx.waitForEvent('page');
+  const r1 = await panel.evaluate((url) => chrome.runtime.sendMessage({ type: 'panel:open-link', url }), LINK);
+  const r2 = await panel.evaluate((url) => chrome.runtime.sendMessage({ type: 'panel:open-link', url }), LINK);
+  await opened;
+  assert.equal(r1.reused, false);
+  assert.equal(r2.reused, true, 'second open re-activates the same tab');
+  assert.equal(ctx.pages().length, n0 + 1);
+  const bad = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:open-link', url: 'javascript:alert(1)' }));
+  assert.equal(bad.ok, false, 'non-http links rejected');
+  // palette: type and Enter on the ChatGPT command -> reuses the tab again (no new page)
+  await panel.bringToFront();
+  await panel.keyboard.press('Control+k');
+  await panel.keyboard.type('chatgpt fake project');
+  await panel.waitForSelector('#cmdList li', { timeout: 2000 });
+  await panel.keyboard.press('Enter');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(ctx.pages().length, n0 + 1);
+  // queue item for an idle project shows up as "다음 지시 준비됨"
+  await sw.evaluate((k) => chrome.storage.local.set({ queue: [{ id: 'q1', targetKey: k, text: 'next step', createdAt: 1, updatedAt: 1 }] }), pk);
+  await panel.reload();
+  await panel.waitForSelector('#recBox:not([hidden]) #rec li', { timeout: 3000 });
+  const recText = await panel.locator('#rec').innerText();
+  assert.ok(recText.includes('Fake Project A'), recText);
+  await panel.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');
@@ -199,6 +236,7 @@ await step('SPA navigation splits sessions', async () => {
   assert.equal((await state()).sessions['claude-code-web:session_e2e2'].state, 'disconnected');
 });
 
+linkServer.close();
 await ctx.close();
 console.log(results.join('\n'));
 if (results.some((r) => r.startsWith('FAIL'))) process.exit(1);

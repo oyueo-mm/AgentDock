@@ -22,14 +22,46 @@
   <div class="muted">ZIP을 받아 기존 폴더에 덮어쓰고 확장 페이지에서 새로고침(↻). 설정·기록은 유지됩니다.</div>
   <a id="updateLink" target="_blank" rel="noopener noreferrer">릴리스 페이지 열기</a>
 </div>
+<div class="palette">
+  <input id="cmd" type="search" placeholder="명령·프로젝트 검색 (Ctrl+K)" autocomplete="off" />
+  <ul id="cmdList" class="cmdlist" hidden></ul>
+</div>
 <main>
   <p id="usage" class="usage muted" hidden></p>
+  <section id="recBox" hidden>
+    <h3>지금 할 일</h3>
+    <ul id="rec" class="rec"></ul>
+  </section>
   <ul id="sessions" class="sessions"></ul>
   <details id="quietBox" hidden>
     <summary id="quietSummary"></summary>
     <ul id="quiet" class="sessions"></ul>
   </details>
   <p id="empty" class="muted" hidden>Claude Code 웹 세션(claude.ai/code)을 열면 여기에 표시됩니다.</p>
+
+  <details id="queueBox">
+    <summary id="queueSummary">지시문 대기열</summary>
+    <div class="grid">
+      <select id="qTarget" title="이 지시문을 보낼 프로젝트"></select>
+      <textarea id="qText" rows="3" placeholder="다음에 보낼 지시문 초안 (AI가 작업하는 동안 준비)"></textarea>
+      <div class="row"><button id="qAdd">대기열에 추가</button></div>
+      <p id="qWarn" class="warn" hidden></p>
+      <ul id="queue" class="queue"></ul>
+    </div>
+  </details>
+
+  <details id="linksBox">
+    <summary>프로젝트 링크 (빠른 전환)</summary>
+    <div class="grid">
+      <select id="lProject"></select>
+      <label>ChatGPT <input id="l-chatgpt" type="url" placeholder="https://chatgpt.com/..." /></label>
+      <label>Codex <input id="l-codex" type="url" placeholder="https://chatgpt.com/codex/..." /></label>
+      <label>GitHub <input id="l-github" type="url" placeholder="https://github.com/..." /></label>
+      <label>Preview <input id="l-preview" type="url" /></label>
+      <label>Production <input id="l-production" type="url" /></label>
+      <div class="row"><button id="lSave">저장</button><span id="lMsg" class="muted"></span></div>
+    </div>
+  </details>
 
   <details>
     <summary>알림 · 소리</summary>

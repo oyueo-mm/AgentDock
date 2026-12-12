@@ -3,6 +3,7 @@ import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings } from '../core/types';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
+import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
 import { playSound } from './sound';
 import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
 import { getSettings, withState, type PersistedState } from './storage';
@@ -56,12 +57,20 @@ async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat:
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: `${isRepeat ? '[다시 알림] ' : ''}${TITLE[state]} · ${alert.label}`,
-    message: needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 세션으로 이동합니다.' : '클릭하면 세션으로 이동합니다.',
+    message: (needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 세션으로 이동합니다.' : '클릭하면 세션으로 이동합니다.') + (await queuedHint(alert.sessionKey, state)),
     priority: needsAction ? 2 : 1,
     requireInteraction: needsAction,
     silent: d.sound, // our own sound replaces the OS default when enabled
   });
   if (d.sound) await playSound(soundFor(state), settings.volume).catch(() => {});
+}
+
+/** "대기열 N개" hint on completion alerts: the next instruction is ready to go. */
+async function queuedHint(sessionKey: string, state: NotifyState): Promise<string> {
+  if (state !== 'completed') return '';
+  const q = ((await chrome.storage.local.get('queue')).queue as QueueItem[] | undefined) ?? [];
+  const n = itemsFor(q, sessionKey).length;
+  return n ? ` 다음 지시문 ${n}개가 대기열에 준비되어 있습니다.` : '';
 }
 
 async function refreshBadge(s: PersistedState) {
@@ -177,6 +186,9 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       return true;
     case 'panel:check-update':
       void runUpdateCheck(true).then((u) => reply(u));
+      return true;
+    case 'panel:open-link':
+      void openLink(String((msg as PanelMessage & { url?: string }).url ?? '')).then((r) => reply(r));
       return true;
     case 'panel:mark-all-read':
       void withState(async (s) => { for (const a of s.alerts) a.read = true; await refreshBadge(s); }).then(() => reply({ ok: true }));
@@ -336,5 +348,53 @@ chrome.notifications.onClicked.addListener((id) => {
   void chrome.storage.local.get('update').then((r) => {
     const u = r.update as UpdateState | undefined;
     if (u?.latest?.url) void chrome.tabs.create({ url: u.latest.url });
+  });
+});
+
+// ---------- quick switch: open linked services, reusing the tab AgentDock opened ----------
+
+/**
+ * Without the broad "tabs" permission we cannot read other sites' tab URLs, so we
+ * remember which tab we opened for each link (session storage: cleared on browser
+ * restart, when tab ids change) and re-activate it while it is still open.
+ */
+async function openLink(raw: string): Promise<{ ok: boolean; reused?: boolean }> {
+  const url = safeUrl(raw);
+  if (!url) return { ok: false };
+  const store = (await chrome.storage.session.get('openedTabs')).openedTabs as Record<string, number> | undefined;
+  const opened = store ?? {};
+  const prev = opened[url];
+  if (prev !== undefined) {
+    const t = await chrome.tabs.get(prev).catch(() => undefined);
+    if (t?.id !== undefined) {
+      await chrome.tabs.update(t.id, { active: true });
+      if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+      return { ok: true, reused: true };
+    }
+  }
+  // Claude Code links: reuse any open tab of the same session (host permission allows reading claude.ai URLs).
+  const key = sessionKeyFromUrl(url);
+  if (key) {
+    const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+    const t = tabs.find((x) => x.url && sessionKeyFromUrl(x.url) === key);
+    if (t?.id !== undefined) {
+      await chrome.tabs.update(t.id, { active: true });
+      if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+      return { ok: true, reused: true };
+    }
+  }
+  const created = await chrome.tabs.create({ url });
+  if (created.id !== undefined) await chrome.storage.session.set({ openedTabs: { ...opened, [url]: created.id } });
+  return { ok: true, reused: false };
+}
+
+// ---------- keyboard: jump to the most urgent session ----------
+
+chrome.commands?.onCommand.addListener((cmd) => {
+  if (cmd !== 'next-attention') return;
+  void withState((s) => s).then(async (s) => {
+    const queue = ((await chrome.storage.local.get('queue')).queue as QueueItem[] | undefined) ?? [];
+    const top = recommend(Object.values(s.sessions), queue, Date.now(), 1)[0];
+    if (top) await focusSession(top.sessionKey);
   });
 });
