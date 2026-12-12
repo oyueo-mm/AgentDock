@@ -85,18 +85,29 @@ export function lastReplySignature(doc: ParentNode): string | null {
 const THREAD_COMPOSER = /(이\s*스레드|this thread)/i;
 const PROJECT_COMPOSER = /(Claude에게 질문|작업을 시작하세요|ask claude|start a task)/i;
 const COMPOSER_ATTRS = ['data-placeholder', 'aria-placeholder', 'placeholder', 'aria-label'];
+/** Text inputs only (a button like "Archive this thread" must never count as the composer). */
+const TEXTBOX = 'textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]';
 
 function findComposer(root: ParentNode, re: RegExp): Element | null {
-  for (const el of Array.from(root.querySelectorAll('[data-placeholder], [aria-placeholder], [placeholder], [aria-label]'))) {
-    if (COMPOSER_ATTRS.some((a) => re.test(el.getAttribute(a) ?? ''))) return el;
+  for (const box of Array.from(root.querySelectorAll(TEXTBOX))) {
+    // The placeholder sits on the box itself or on its first paragraph (ProseMirror-style editors).
+    const cands = [box, ...Array.from(box.querySelectorAll('[data-placeholder]'))];
+    if (cands.some((el) => COMPOSER_ATTRS.some((a) => re.test(el.getAttribute(a) ?? '')))) return box;
   }
   return null;
+}
+
+/** The thread composer textbox, for recognising the user's own submit. */
+export function threadComposer(doc: Document): Element | null {
+  return findComposer(doc, THREAD_COMPOSER);
 }
 
 export function threadScope(doc: Document): Element | null {
   const composer = findComposer(doc, THREAD_COMPOSER);
   if (!composer) return null;
   const project = findComposer(doc, PROJECT_COMPOSER);
+  // Without the project composer the boundary is unknown; walking up would swallow the project chat.
+  if (!project) return null;
   let scope: Element = composer;
   for (let p = composer.parentElement; p && p !== doc.documentElement; p = p.parentElement) {
     if (project && p.contains(project)) break;

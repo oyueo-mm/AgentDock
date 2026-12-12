@@ -1,7 +1,7 @@
 import { alertGroup, applyObservation, cleanTitle, type NotifyState } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings, ThreadInfo } from '../core/types';
-import { acknowledgeProject, applySidebarSignal, stateForSignal, type SidebarSignal } from '../core/project-signal';
+import { acknowledgeOpen, acknowledgeSubmit, applySidebarSignal, refreshReporter, stateForSignal, type SidebarSignal } from '../core/project-signal';
 import { projectKeyOf } from '../core/alert-policy';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
@@ -98,16 +98,23 @@ async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat:
   if (d.sound) await playSound(soundFor(state), settings.volume).catch(() => {});
 }
 
-/** Session key of the active tab in the focused window, if it is a Claude Code page. */
-async function activeKey(): Promise<string | null> {
+const BASELINE_WINDOW_MS = 10 * 60_000;
+
+/** The active tab in the focused window (id, and session key if it is a Claude Code page). */
+async function activeTab(): Promise<{ id: number; key: string | null } | null> {
   try {
     const win = await chrome.windows.getLastFocused();
     if (!win.focused) return null;
     const [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-    return tab?.url ? sessionKeyFromUrl(tab.url) : null;
+    if (tab?.id === undefined) return null;
+    return { id: tab.id, key: tab.url ? sessionKeyFromUrl(tab.url) : null };
   } catch {
     return null;
   }
+}
+
+async function activeKey(): Promise<string | null> {
+  return (await activeTab())?.key ?? null;
 }
 
 /** The user is looking at this thread (or at the project page the event belongs to) right now. */
@@ -140,8 +147,10 @@ async function handleObservation(obs: Observation, url: string, title: string, t
   if (!sessionKey) return;
   await threadsReady; // after a service-worker restart, thread names must be back before labelling alerts
   const reporter = tabId !== undefined ? `tab:${tabId}` : 'default';
-  // The user started work on this thread themselves (its tab is in front of them).
-  const userActed = !signal && obs.state === 'working' && obs.source === 'dom-rule' && sessionKey.includes('?thread=') && (await activeKey()) === sessionKey;
+  const active = signal ? await activeTab() : null;
+  const authoritative = active !== null && tabId !== undefined && active.id === tabId;
+  const installedAt = signal ? (((await chrome.storage.local.get('installedAt')).installedAt as number | undefined) ?? 0) : 0;
+  const baselineFirstSighting = Date.now() - installedAt < BASELINE_WINDOW_MS;
   await withState(async (s, settings) => {
     // The tab switched sessions (SPA navigation): the old session lost its tab.
     if (remote) { tabId = undefined; windowId = undefined; }
@@ -154,7 +163,7 @@ async function handleObservation(obs: Observation, url: string, title: string, t
     let reason = obs.evidence;
     if (signal) {
       // Sidebar: the alert is decided by signal generation, persisted across tabs/reloads/updates.
-      const r = applySidebarSignal(s.projectSignals?.[sessionKey], signal, obs.at, reporter);
+      const r = applySidebarSignal(s.projectSignals?.[sessionKey], signal, obs.at, { reporter, authoritative, baselineFirstSighting });
       if (!r.applied) { s.heartbeats[sessionKey] = Math.max(s.heartbeats[sessionKey] ?? 0, obs.at); return; }
       s.projectSignals = { ...(s.projectSignals ?? {}), [sessionKey]: r.next };
       // The user caught up with this project: whatever comes next is a new event, so the
@@ -175,11 +184,6 @@ async function handleObservation(obs: Observation, url: string, title: string, t
       return;
     } else {
       reason = REASON[obs.evidence] ?? obs.evidence;
-    }
-    if (userActed && prev?.state !== 'working') {
-      const pk = projectKeyOf(sessionKey);
-      const ack = acknowledgeProject(s.projectSignals?.[pk], true);
-      if (ack) s.projectSignals = { ...(s.projectSignals ?? {}), [pk]: ack };
     }
     const res = applyObservation(prev, { sessionKey, url, title, tabId, windowId }, obs, settings, s.lastNotified[sessionKey] ?? null);
     s.sessions[sessionKey] = res.session;
@@ -202,7 +206,7 @@ const REASON: Record<string, string> = {
 };
 
 /** Sidebar entries seen by any Claude Code tab: refresh liveness and re-sync unknown ones. */
-async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string; state: SessionState; signal?: SidebarSignal }>, usage: string | null) {
+async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string; state: SessionState; signal?: SidebarSignal }>, usage: string | null, tabId?: number) {
   const now = Date.now();
   const resync = await withState((s) => {
     if (usage) s.usage = { label: usage, at: now };
@@ -211,6 +215,10 @@ async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string;
       const key = sessionKeyFromUrl(e.url);
       if (!key) continue;
       s.heartbeats[key] = now;
+      if (e.signal && tabId !== undefined) {
+        const fresh = refreshReporter(s.projectSignals?.[key], `tab:${tabId}`, e.signal.kind, now);
+        if (fresh) s.projectSignals = { ...(s.projectSignals ?? {}), [key]: fresh };
+      }
       const sess = s.sessions[key];
       if (sess && (sess.state === 'unknown' || sess.state === 'disconnected') && e.state !== 'unknown') out.push(e);
     }
@@ -248,6 +256,19 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       void handleObservation(m.obs, m.url, m.title, tabId, windowId, m.remote === true, m.signal);
       return false;
     }
+    case 'user-submit': {
+      // The user sent something from this thread's composer (trusted input event; no text is sent).
+      const m = msg as Extract<ContentMessage, { type: 'user-submit' }>;
+      const key = sessionKeyFromUrl(m.url);
+      if (!key) return false;
+      void withState((s) => {
+        const pk = projectKeyOf(key);
+        const st = s.sessions[key]?.state;
+        const ack = acknowledgeSubmit(s.projectSignals?.[pk], st === 'needs_input' || st === 'needs_approval', Date.now());
+        if (ack) s.projectSignals = { ...(s.projectSignals ?? {}), [pk]: ack };
+      });
+      return false;
+    }
     case 'heartbeat': {
       const m = msg as Extract<ContentMessage, { type: 'heartbeat' }>;
       if (tabId !== undefined) diagByTab.set(tabId, m.diag);
@@ -261,7 +282,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       for (const [pk, list] of byProject) threadsByProject.set(pk, list);
       // Survive service-worker restarts (session storage: memory only, cleared with the browser).
       if (byProject.size) void chrome.storage.session.set({ threads: Object.fromEntries(threadsByProject) });
-      void handleRemoteHeartbeat(m.remote ?? [], m.usage);
+      void handleRemoteHeartbeat(m.remote ?? [], m.usage, tabId);
       if (!key) return false;
       void withState((s) => {
         s.heartbeats[key] = Date.now();
@@ -320,7 +341,7 @@ async function focusSession(sessionKey: string, targetUrl?: string) {
     for (const a of s.alerts) if (a.sessionKey === sessionKey) a.read = true;
     // Opening it is reading it: the next reply starts a new unread episode.
     const pk = projectKeyOf(sessionKey);
-    const ack = acknowledgeProject(s.projectSignals?.[pk], false);
+    const ack = acknowledgeOpen(s.projectSignals?.[pk], Date.now());
     if (ack) s.projectSignals = { ...(s.projectSignals ?? {}), [pk]: ack };
     if (sess) sess.acknowledged = true; // seen != resolved: state is left untouched
     await refreshBadge(s);
@@ -443,6 +464,8 @@ async function onStartup() {
 }
 chrome.runtime.onStartup.addListener(() => void onStartup());
 chrome.runtime.onInstalled.addListener(async () => {
+  // Projects first seen shortly after install/update are a baseline, not new events (no replay).
+  await chrome.storage.local.set({ installedAt: Date.now() });
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   // Inject into already-open Claude Code tabs so the user doesn't need to reload them.
   const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });

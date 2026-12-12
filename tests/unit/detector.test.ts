@@ -117,11 +117,14 @@ describe('threadScope', () => {
     const { threadScope } = await import('../../src/adapters/claude-code-web/rules');
     document.body.innerHTML = `
       <div id="app">
-        <section id="chat"><div data-placeholder="Claude에게 질문하거나 작업을 시작하세요..."></div><button aria-label="중지"></button></section>
-        <aside id="pane"><div id="msgs"><article><h3>Claude 응답: x</h3></article></div><div><p data-placeholder="이 스레드의 방향을 지시하세요..."></p></div></aside>
+        <section id="chat"><div contenteditable="true"><p data-placeholder="Claude에게 질문하거나 작업을 시작하세요..."></p></div><button aria-label="중지"></button></section>
+        <aside id="pane"><button aria-label="Archive this thread"></button><div id="msgs"><article><h3>Claude 응답: x</h3></article></div><div contenteditable="true"><p data-placeholder="이 스레드의 방향을 지시하세요..."></p></div></aside>
       </div>`;
     expect(threadScope(document)?.id).toBe('pane');
     document.body.innerHTML = '<main></main>';
+    expect(threadScope(document)).toBeNull();
+    // thread composer but no project composer: boundary unknown -> null, never the whole page
+    document.body.innerHTML = '<main><div contenteditable="true" data-placeholder="이 스레드의 방향을 지시하세요"></div></main>';
     expect(threadScope(document)).toBeNull();
   });
 });

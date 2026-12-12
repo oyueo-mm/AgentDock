@@ -1,4 +1,4 @@
-import { acknowledgeProject, applySidebarSignal, type ProjectSignalState, type SidebarSignal } from '../../src/core/project-signal';
+import { acknowledgeOpen, acknowledgeSubmit, applySidebarSignal, refreshReporter, type ProjectSignalState, type SidebarSignal } from '../../src/core/project-signal';
 
 /** Feed a sequence of signals; return the alert states raised. */
 function run(seq: Array<[SidebarSignal, number, string?]>, start?: ProjectSignalState) {
@@ -6,7 +6,7 @@ function run(seq: Array<[SidebarSignal, number, string?]>, start?: ProjectSignal
   let st = start ?? applySidebarSignal(undefined, { kind: 'none' }, 0).next;
   const alerts: string[] = [];
   for (const [sig, at, rep] of seq) {
-    const r = applySidebarSignal(st, sig, at, rep);
+    const r = applySidebarSignal(st, sig, at, { reporter: rep });
     st = r.next;
     if (r.alert) alerts.push(r.alert.state);
   }
@@ -29,16 +29,46 @@ describe('applySidebarSignal (real-use regressions)', () => {
     const r = run([[W(2), 1, 'tab:B'], [N, 2, 'tab:A'], [W(2), 3, 'tab:A']]);
     expect(r.alerts).toEqual(['needs_input']);
   });
-  it('after the user answers (acknowledge), the next request alerts even without a quiet label', () => {
+  it('after the user submits in a waiting thread, the next request alerts even without a quiet label', () => {
     let { st } = run([[W(1), 1]]);
-    st = acknowledgeProject(st, true)!;
-    expect(applySidebarSignal(st, R, 2).alert).toBeNull();
-    expect(applySidebarSignal(applySidebarSignal(st, R, 2).next, W(1), 3).alert?.state).toBe('needs_input');
+    st = acknowledgeSubmit(st, true, 2)!;
+    const r1 = applySidebarSignal(st, R, 3);
+    expect(r1.alert).toBeNull();
+    expect(applySidebarSignal(r1.next, W(1), 4).alert?.state).toBe('needs_input');
   });
-  it('opening the project ends the unread episode: the next reply alerts', () => {
-    let { st } = run([[U, 1]]);
-    st = acknowledgeProject(st, false)!;
-    expect(applySidebarSignal(applySidebarSignal(st, R, 2).next, U, 3).alert?.state).toBe('completed');
+  it('no double decrement when the sidebar already showed the answer', () => {
+    let { st } = run([[W(2), 1], [W(1), 2]]);
+    st = acknowledgeSubmit(st, true, 3)!;
+    expect(st.waitingAnnounced).toBe(1);
+    expect(applySidebarSignal(st, W(1), 4).alert).toBeNull();
+  });
+  it('submitting in a thread that was not waiting does not touch the waiting count', () => {
+    let { st } = run([[W(2), 1]]);
+    st = acknowledgeSubmit(st, false, 100_000)!;
+    expect(st.waitingAnnounced).toBe(2);
+  });
+  it('opening the project ends the unread episode only when no tab still shows unread', () => {
+    let { st } = run([[U, 1, 'tab:A']]);
+    expect(acknowledgeOpen(st, 2)!.unreadAnnounced).toBe(true); // tab A still shows unread
+    st = run([[N, 3, 'tab:A']], st).st;
+    st = applySidebarSignal(st, R, 4, { reporter: 'tab:A' }).next;
+    st = applySidebarSignal(st, U, 5, { reporter: 'tab:A' }).next; // alerts, announced
+    const quiet = applySidebarSignal(st, R, 6, { reporter: 'tab:A' }).next;
+    expect(acknowledgeOpen(quiet, 7)!.unreadAnnounced).toBe(false);
+  });
+  it('the tab in front of the user wins over a lagging tab', () => {
+    const { st } = run([[U, 1, 'tab:B'], [U, 2, 'tab:A']]);
+    const r = applySidebarSignal(st, N, 3, { reporter: 'tab:A', authoritative: true });
+    expect(r.next.unreadAnnounced).toBe(false);
+  });
+  it('heartbeats keep reporters alive past the TTL', () => {
+    let { st } = run([[U, 0, 'tab:B']]);
+    st = refreshReporter(st, 'tab:B', 'unread', 200_000)!;
+    const r = applySidebarSignal(st, N, 200_001, { reporter: 'tab:A' });
+    expect(r.next.unreadAnnounced).toBe(true);
+  });
+  it('outside the post-install window a first sighting is a real event', () => {
+    expect(applySidebarSignal(undefined, W(1), 1, { baselineFirstSighting: false }).alert?.state).toBe('needs_input');
   });
   it('background wakes (running on/off without a reply) never alert', () => {
     expect(run([[N, 1], [R, 2], [N, 3], [R, 4], [N, 5], [R, 6], [N, 7]]).alerts).toEqual([]);

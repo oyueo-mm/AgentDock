@@ -113,6 +113,8 @@ export const DEFAULT_SETTINGS: Settings = {
 export type ContentMessage =
   /** remote=true: the session is not the one shown in the sending tab (seen in the sidebar). */
   | { type: 'observation'; url: string; title: string; obs: Observation; remote?: boolean; signal?: SidebarSignal }
+  /** The user submitted the thread/session composer (trusted event). Carries no text. */
+  | { type: 'user-submit'; url: string }
   | {
       type: 'heartbeat'; url: string; title: string; diag: DetectorDiagnostics;
       remote: Array<{ url: string; name: string; state: SessionState; signal?: SidebarSignal }>;

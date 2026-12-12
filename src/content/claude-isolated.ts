@@ -2,7 +2,7 @@ import { classifyNotificationText } from '../core/classify';
 import type { ContentMessage, DetectorDiagnostics, Observation } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import { DomStateTracker, deriveState, evaluateRules } from '../adapters/claude-code-web/detector';
-import { lastReplySignature, threadScope } from '../adapters/claude-code-web/rules';
+import { lastReplySignature, threadComposer, threadScope } from '../adapters/claude-code-web/rules';
 import { parseSidebar, parseThreadPane, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
 
 const MARK = '__agentdock_notif__';
@@ -87,7 +87,13 @@ function evaluate() {
     // Thread view on a project page: only the thread pane counts (not the project chat beside it).
     const isThread = new URL(location.href).searchParams.has('thread');
     const scope: ParentNode | null = isThread ? threadScope(document) : document;
-    scopeKind = !isThread ? 'document' : scope ? 'thread-pane' : 'thread-pane-missing';
+    const kind = !isThread ? 'document' : scope ? 'thread-pane' : 'thread-pane-missing';
+    if (kind === 'thread-pane-missing' && scopeKind !== kind) {
+      // Can't tell this thread's state apart from the project chat: say so instead of guessing.
+      tracker = new DomStateTracker();
+      emit({ state: 'unknown', source: 'lifecycle', confidence: 'high', evidence: 'thread-pane-missing', at: now });
+    }
+    scopeKind = kind;
     if (scope) {
       lastMatches = evaluateRules(scope);
       const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now, reply: lastReplySignature(scope) });
@@ -135,6 +141,31 @@ window.addEventListener('message', (ev) => {
   if (rule === 'notif:unclassified') { unclassifiedNotifications++; return; }
   emit({ state, source: 'page-notification', confidence: 'high', evidence: rule, at: Date.now() });
 });
+
+// The user's own submit (Enter in the composer or a send button): the only thing treated as "the user
+// answered". Runs starting are not, because PR/CI events also start runs. No text is read or sent.
+function composerFor(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null;
+  if (!el) return false;
+  const isThread = new URL(location.href).searchParams.has('thread');
+  if (isThread) {
+    const box = threadComposer(document);
+    const scope = threadScope(document);
+    return !!box && (box.contains(el) || (!!scope && scope.contains(el) && !!el.closest('button, [role="button"]')));
+  }
+  return /^\/code\/session_/.test(location.pathname);
+}
+document.addEventListener('keydown', (e) => {
+  if (!e.isTrusted || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  if (!(e.target instanceof Element) || !e.target.closest('textarea, [contenteditable=""], [contenteditable="true"], [role="textbox"]')) return;
+  if (composerFor(e.target)) send({ type: 'user-submit', url: location.href });
+}, true);
+document.addEventListener('click', (e) => {
+  if (!e.isTrusted || !(e.target instanceof Element)) return;
+  const b = e.target.closest('button, [role="button"]');
+  const label = b ? (b.getAttribute('aria-label') ?? b.textContent ?? '').trim() : '';
+  if (b && /^(보내기|전송|메시지 보내기|send|submit)/i.test(label) && composerFor(b)) send({ type: 'user-submit', url: location.href });
+}, true);
 
 // Heartbeat lets the service worker tell "page alive but quiet" from "page gone".
 // SPA navigation is also caught on every DOM mutation via checkNavigation().

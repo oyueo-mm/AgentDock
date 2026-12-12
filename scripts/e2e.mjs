@@ -356,6 +356,31 @@ await step('skip when viewing: alert recorded, no system notification', async ()
   } else results.push(`     (headless window not focused: viewing check skipped, url=${viewing.url})`);
   await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: false } })));
 });
+await step('user answers in the thread (composer Enter) -> the next request alerts again', async () => {
+  const tp = await ctx.newPage();
+  await tp.goto('https://claude.ai/code/project/chan_fakeA?thread=t5');
+  const tk = 'claude-code-web:/code/project/chan_fakeA?thread=t5';
+  await waitFor('thread seen', async () => (await state()).sessions[tk]);
+  const set = async (label, st) => { await tp.evaluate((l) => window.fake.project(l), label); await waitFor(label, async () => (await state()).sessions[PK]?.state === st); };
+  const n0 = await pkAlerts('needs_input');
+  await set('1개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  assert.equal(await pkAlerts('needs_input'), n0 + 1);
+  // A background wake (running, then the same waiting thread) must not repeat it...
+  await set('실행 중', 'working');
+  await set('1개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  assert.equal(await pkAlerts('needs_input'), n0 + 1);
+  // ...but after the user answers from the thread composer, a new request is a new event.
+  await sw.evaluate((k) => chrome.storage.local.get('state').then((r) => { r.state.sessions[k].state = 'needs_input'; return chrome.storage.local.set({ state: r.state }); }), tk);
+  await tp.focus('#tbox');
+  await tp.keyboard.press('Enter');
+  await new Promise((r) => setTimeout(r, 300));
+  await set('실행 중', 'working');
+  await set('1개 스레드가 내 응답을 기다리고 있습니다', 'needs_input');
+  assert.equal(await pkAlerts('needs_input'), n0 + 2);
+  await tp.evaluate(() => window.fake.project(''));
+  await waitFor('reset', async () => (await state()).sessions[PK]?.state === 'idle');
+  await tp.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

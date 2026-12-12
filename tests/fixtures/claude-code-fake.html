@@ -7,8 +7,8 @@
   <a href="/code/session_e2e1">E2E fake session 클라우드 · 열림</a>
 </nav>
 <button aria-label="사용량: 주간 · 모든 모델: 12%, (월) 오후 2:00에 초기화"></button>
-<section id="pchat"><div id="pcomposer" data-placeholder="Claude에게 질문하거나 작업을 시작하세요..."></div></section>
-<main id="m"><div id="composer" data-placeholder="이 스레드의 방향을 지시하세요..."><button>Send</button></div></main>
+<section id="pchat"><div id="pcomposer"><div contenteditable="true"><p data-placeholder="Claude에게 질문하거나 작업을 시작하세요..."></p></div></div></section>
+<main id="m"><div id="composer"><div id="tbox" contenteditable="true" style="min-height:1em"><p data-placeholder="이 스레드의 방향을 지시하세요..."></p></div><button>Send</button></div></main>
 <script>
   window.fake = {
     working(on) { document.getElementById('stop')?.remove(); if (on) { const b = document.createElement('button'); b.id='stop'; b.setAttribute('aria-label','Stop'); b.textContent='■'; document.getElementById('composer').append(b); } },
