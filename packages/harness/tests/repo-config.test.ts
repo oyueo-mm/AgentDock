@@ -10,11 +10,22 @@ describe('.harness files', () => {
   const cfg = JSON.parse(read('.harness/config.json')) as HarnessConfig;
   const queue = JSON.parse(read('.harness/queue.json')) as Queue;
 
-  it('ship disabled and in dry_run by default', () => {
-    expect(cfg.enabled).toBe(false);
+  it('first experiment: dry_run, no auto-merge, 1 active task, 4 dispatches/day, 3 attempts', () => {
     expect(cfg.mode).toBe('dry_run');
     expect(cfg.autoMergeRisks).toEqual([]);
-    expect(schedule(queue, cfg, { now: new Date().toISOString(), stop: false, branches: [], pulls: [] }).decision.action).toBe('none');
+    expect(cfg.automation).toBe('supervised');
+    expect([cfg.maxActiveTasks, cfg.maxDispatchPerDay, cfg.maxAttemptsPerTask]).toEqual([1, 4, 3]);
+    expect(queue.tasks.every((t) => t.risk === 'low')).toBe(true);
+  });
+
+  it('with an empty GitHub state the first queued task is selected (Dry Run decision)', () => {
+    const r = schedule(queue, cfg, { now: new Date().toISOString(), stop: false, branches: [], pulls: [] });
+    if (cfg.enabled && queue.tasks.length > 0) {
+      expect(r.decision).toMatchObject({ action: 'start', taskId: queue.tasks[0]!.id, attempt: 1 });
+    } else {
+      expect(r.decision.action).toBe('none');
+    }
+    expect(schedule(queue, cfg, { now: new Date().toISOString(), stop: true, branches: [], pulls: [] }).decision.action).toBe('none');
   });
 
   it('queue and templates validate', () => {

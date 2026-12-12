@@ -1,5 +1,5 @@
 {
-  "enabled": false,
+  "enabled": true,
   "mode": "dry_run",
   "automation": "supervised",
   "baseBranch": "main",

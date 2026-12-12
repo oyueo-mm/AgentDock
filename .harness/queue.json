@@ -1,4 +1,29 @@
 {
   "version": 1,
-  "tasks": []
+  "tasks": [
+    {
+      "id": "harness-guards-tests",
+      "title": "하네스 guards·dag 단위 테스트 보강",
+      "goal": "packages/harness/src/guards.ts와 src/dag.ts의 경계 사례를 검증하는 단위 테스트를 추가한다. 첫 실제 실행 실험용 저위험 작업이며 소스 동작은 바꾸지 않는다.",
+      "acceptance": [
+        "packages/harness/tests/guards.test.ts 파일을 새로 추가한다",
+        "assertDispatchTarget: projectId만 다른 경우, repo만 다른 경우, 둘 다 null인 경우 모두 TargetMismatchError",
+        "untrusted()가 반환한 객체는 동결(frozen)되어 있다",
+        "fenceUntrusted: 사용자 지정 label에서도 닫는 태그가 하나만 남는다",
+        "topoSort: 다이아몬드 의존성에서 결정론적 순서, 존재하지 않는 의존성은 DagError",
+        "packages/harness/src/ 아래 파일은 수정하지 않는다",
+        "packages/harness에서 npm run check 통과"
+      ],
+      "deps": [],
+      "resources": [
+        "area:harness-tests"
+      ],
+      "risk": "low",
+      "requiredChecks": [
+        "guard",
+        "harness",
+        "check"
+      ]
+    }
+  ]
 }
