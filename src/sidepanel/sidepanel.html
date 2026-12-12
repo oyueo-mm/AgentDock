@@ -63,6 +63,20 @@
     </div>
   </details>
 
+  <details id="ideaBox">
+    <summary id="ideaSummary">IdeaDock 아이디어</summary>
+    <div class="grid">
+      <p class="muted">IdeaDock에서 내보낸 JSON 백업을 이 기기 안에서만 읽습니다. 미완료 아이디어와 남은 개선 항목만 보관하고, 본문·이미지는 저장하지 않습니다. 프로젝트 링크의 GitHub 주소가 같으면 해당 프로젝트에 자동으로 연결됩니다.</p>
+      <div class="row">
+        <label class="file">백업 파일 선택 <input id="iFile" type="file" accept=".json,application/json" /></label>
+        <button id="iClear" class="ghost" hidden>가져온 목록 지우기</button>
+      </div>
+      <label>연결 안 된 아이디어의 대상 <select id="iTarget"></select></label>
+      <p id="iMsg" class="muted"></p>
+      <ul id="ideas" class="queue"></ul>
+    </div>
+  </details>
+
   <details>
     <summary>알림 · 소리</summary>
     <div class="grid">

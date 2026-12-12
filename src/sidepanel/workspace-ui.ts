@@ -26,7 +26,21 @@ export async function loadWorkspace(sessions: SessionRecord[], settings: Setting
   renderRecommendations();
   renderQueue();
   renderProjectSelects();
+  onWorkspaceLoaded?.(data);
   return data;
+}
+
+let onWorkspaceLoaded: ((d: WorkspaceData) => void) | undefined;
+/** Lets other panel sections (IdeaDock) re-render when sessions/links change. */
+export function onWorkspace(fn: (d: WorkspaceData) => void) { onWorkspaceLoaded = fn; }
+
+export function workspaceProjects() { return projects(); }
+
+/** Add a draft to the queue from another section; never sends anything to Claude. */
+export async function queueDraft(targetKey: string, text: string) {
+  await saveQueue(addItem(data.queue, targetKey, text, Date.now()));
+  renderQueue();
+  renderRecommendations();
 }
 
 /** Projects = sidebar projects + standalone sessions, deduplicated by project key. */
@@ -184,6 +198,7 @@ async function saveLinks() {
   data.links = { ...data.links, [key]: next };
   await chrome.storage.local.set({ links: data.links });
   $('lMsg').textContent = '저장했습니다.';
+  onWorkspaceLoaded?.(data);
 }
 
 // ---------- command palette ----------

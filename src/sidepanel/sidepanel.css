@@ -64,3 +64,6 @@ textarea, select, .grid input[type=url] { font: inherit; width: 100%; background
 .queue .qt { white-space: pre-wrap; font-size: 12px; max-height: 6em; overflow: hidden; }
 .queue .qmeta { font-size: 11px; color: var(--muted); }
 .warn { color: var(--attention); font-size: 12px; margin: 0; }
+.queue .imp { display: flex; gap: 4px; align-items: baseline; font-size: 12px; margin: 2px 0; }
+.queue .imp span { flex: 1; white-space: pre-wrap; }
+label.file input[type=file] { font-size: 11px; max-width: 100%; }
