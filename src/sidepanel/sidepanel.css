@@ -34,3 +34,10 @@ fieldset { border: 1px solid var(--line); border-radius: 4px; display: flex; fle
 pre { white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; background: var(--hover); padding: 6px; }
 @keyframes pulse { 50% { opacity: .35; } }
 .usage { font-size: 11px; margin: 4px 0 6px; }
+.paused { background: #fef7e0; color: #7a4f01; padding: 5px 10px; font-size: 12px; }
+@media (prefers-color-scheme: dark) { .paused { background: #3b2f10; color: #fdd663; } }
+.pausemenu { display: flex; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.sessions li { grid-template-columns: 10px 1fr auto auto; }
+.mode { padding: 0 5px; font-size: 12px; }
+.mode-all { visibility: hidden; }
+.sessions li:hover .mode-all { visibility: visible; }

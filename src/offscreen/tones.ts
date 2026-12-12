@@ -12,3 +12,18 @@ export function soundFor(state: string): SoundKind {
   if (state === 'error' || state === 'limit_reached') return 'error';
   return 'attention';
 }
+
+/** Higher wins when sounds collide. */
+const PRIORITY: Record<SoundKind, number> = { completed: 1, error: 2, attention: 3 };
+/** Longest tone is ~0.7s; treat anything started within this window as still playing. */
+export const OVERLAP_WINDOW_MS = 1200;
+
+/**
+ * Several alerts can land at once (e.g. three projects finish together). Play one
+ * sound per burst: a new sound is skipped while another is playing, unless it is
+ * more urgent, in which case it replaces the current one.
+ */
+export function soundDecision(last: { kind: SoundKind; at: number } | null, kind: SoundKind, now: number): 'play' | 'skip' | 'replace' {
+  if (!last || now - last.at >= OVERLAP_WINDOW_MS) return 'play';
+  return PRIORITY[kind] > PRIORITY[last.kind] ? 'replace' : 'skip';
+}

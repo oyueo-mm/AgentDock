@@ -32,6 +32,8 @@ async function waitFor(desc, fn, ms = 8000) {
   }
 }
 const key = 'claude-code-web:session_e2e1';
+// Stable extension ID from manifest "key": settings survive reinstalling from another folder.
+assert.equal(new URL(sw.url()).host, 'nhpklcbloldfeobacdhhokdiokoolfce', 'extension ID must be stable');
 const sessState = async () => (await state()).sessions[key]?.state;
 const results = [];
 async function step(name, fn) {
@@ -101,6 +103,41 @@ await step('sidebar: project waiting for user -> needs_input alert', async () =>
 });
 await step('usage label captured on heartbeat', async () => {
   await waitFor('usage', async () => (await state()).usage?.label?.includes('12%'), 20000);
+});
+await step('pause: alerts recorded but no system notification', async () => {
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, pausedUntil: Date.now() + 60_000 } })));
+  const before = (await notifIds()).length;
+  const alertsBefore = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions['claude-code-web:/code/project/chan_fakeA']?.state === 'working');
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('c', async () => (await state()).sessions['claude-code-web:/code/project/chan_fakeA']?.state === 'completed');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await state()).alerts.length, alertsBefore + 1, 'still recorded');
+  assert.equal((await notifIds()).length, before, 'no new system notification while paused');
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, pausedUntil: 0 } })));
+});
+await step('thread page + its project in sidebar => one completion alert', async () => {
+  const tp = await ctx.newPage();
+  await tp.goto('https://claude.ai/code/project/chan_fakeA?thread=t1');
+  const tk = 'claude-code-web:/code/project/chan_fakeA?thread=t1';
+  const pk = 'claude-code-web:/code/project/chan_fakeA';
+  await waitFor('thread seen', async () => (await state()).sessions[tk]);
+  // Let the earlier project alert age out of the 15s cross-key window (no racy storage writes).
+  const s0 = await state();
+  const lastGroup = s0.lastAlertAt[`${pk}|completed`] ?? 0;
+  const wait = 15_500 - (Date.now() - lastGroup);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  await tp.evaluate(() => { window.fake.working(true); window.fake.project('실행 중'); });
+  await waitFor('both working', async () => { const s = await state(); return s.sessions[tk]?.state === 'working' && s.sessions[pk]?.state === 'working'; });
+  await new Promise((r) => setTimeout(r, 1100));
+  const before = (await state()).alerts.filter((a) => a.state === 'completed' && a.sessionKey.includes('chan_fakeA')).length;
+  await tp.evaluate(() => { window.fake.working(false); window.fake.project(''); });
+  await waitFor('both completed', async () => { const s = await state(); return s.sessions[tk]?.state === 'completed' && s.sessions[pk]?.state === 'completed'; });
+  await new Promise((r) => setTimeout(r, 300));
+  const after = (await state()).alerts.filter((a) => a.state === 'completed' && a.sessionKey.includes('chan_fakeA')).length;
+  assert.equal(after - before, 1);
+  await tp.close();
 });
 await step('no duplicate tab when focusing an open session', async () => {
   const panel = await ctx.newPage();

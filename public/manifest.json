@@ -2,17 +2,59 @@
   "manifest_version": 3,
   "name": "AgentDock",
   "short_name": "AgentDock",
-  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA11SJibg22QXwiZVT0ar2GBC1BlppTP8kIhIokFXn6olevu+04alEo+yqs8JtXgQlUTfAU0J9Q0Aq6FupmuTfhWgnZsNzGIUP19Bsi0IFIkcZ296Y4TwoZGXSfRnTMh0Dgdlf3XyuHR6UR1Fn84h8T2ypF6dzxAm06Renzo6kFHWr/MOtfYO8h0sj5hMUpfjN/5HdwDgh7ZbgnTQ46qtY7LjP1GzauvG5px9KXDJg05GfZAdHovRju3jSJoiWIfVT23pfrCdLpS3Y7RGr4ECKkBJ0cews1+aBXWCQz5MFc8/8PYG6ZhcGTsst50YUHSUDCJMSo0ZPMJHyrlSN8eHLAwIDAQAB",
+  "version": "0.2.0",
   "description": "Claude Code 웹 세션의 완료·승인 요청을 감지해 알림과 효과음으로 알려줍니다.",
   "minimum_chrome_version": "116",
-  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
-  "action": { "default_title": "AgentDock", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png" } },
-  "background": { "service_worker": "background/sw.js", "type": "module" },
-  "side_panel": { "default_path": "sidepanel/sidepanel.html" },
-  "permissions": ["notifications", "storage", "offscreen", "alarms", "sidePanel", "scripting"],
-  "host_permissions": ["https://claude.ai/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "AgentDock",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/sw.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "permissions": [
+    "notifications",
+    "storage",
+    "offscreen",
+    "alarms",
+    "sidePanel",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://claude.ai/*"
+  ],
   "content_scripts": [
-    { "matches": ["https://claude.ai/code*"], "js": ["content/claude-main.js"], "run_at": "document_start", "world": "MAIN" },
-    { "matches": ["https://claude.ai/code*"], "js": ["content/claude-isolated.js"], "run_at": "document_idle" }
+    {
+      "matches": [
+        "https://claude.ai/code*"
+      ],
+      "js": [
+        "content/claude-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://claude.ai/code*"
+      ],
+      "js": [
+        "content/claude-isolated.js"
+      ],
+      "run_at": "document_idle"
+    }
   ]
 }

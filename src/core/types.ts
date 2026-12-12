@@ -69,6 +69,10 @@ export interface Settings {
   soundEnabled: boolean;
   renotifyMinutes: number; // 0 = off
   doNotDisturb: boolean;
+  /** Alerts paused until this epoch ms (0 = not paused). Still recorded. */
+  pausedUntil: number;
+  /** Per project/session alert mode; threads inherit their project's. */
+  alertModes: Record<string, 'all' | 'attention' | 'off'>;
   /** Ignore completions that follow very short working periods (ms). */
   minWorkingMsForCompletion: number;
   /** Idle must persist this long after work before it counts as completed (ms). */
@@ -82,6 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
   soundEnabled: true,
   renotifyMinutes: 3,
   doNotDisturb: false,
+  pausedUntil: 0,
+  alertModes: {},
   minWorkingMsForCompletion: 3000,
   completionConfirmMs: 3000,
   notifyOn: { completed: true, needs_approval: true, needs_input: true, error: true, limit_reached: true },

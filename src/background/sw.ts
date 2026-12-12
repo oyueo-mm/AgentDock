@@ -2,6 +2,7 @@ import { alertGroup, applyObservation, cleanTitle, type NotifyState } from '../c
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings } from '../core/types';
 import { soundFor } from '../offscreen/tones';
+import { deliveryFor } from '../core/alert-policy';
 import { playSound } from './sound';
 import { getSettings, withState, type PersistedState } from './storage';
 
@@ -23,24 +24,31 @@ const TITLE: Record<NotifyState, string> = {
  * A thread page (…/project/chan_X?thread=T) and the sidebar entry for its project
  * (…/project/chan_X) describe the same event from two keys. Collapse alerts of the
  * same kind for one project within a short window. Trade-off: two different threads
- * of one project finishing within the window produce one alert (the panel still
+ * of one project finishing within 15s of each other produce one alert (the panel still
  * shows both states).
  */
-const CROSS_KEY_WINDOW_MS = 90_000;
+// Both paths report one event within seconds (each has a ~3s confirm delay). Keep the window short so
+// an older alert on the other key can never swallow a genuinely new event.
+const CROSS_KEY_WINDOW_MS = 15_000;
 
 function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecord, state: NotifyState, now: number): AlertRecord | null {
   const group = alertGroup(session.sessionKey, state);
   const last = s.lastAlertAt[group] ?? 0;
+  const lastKey = s.lastAlertKey?.[group];
   s.lastAlertAt[group] = now;
-  if (now - last < CROSS_KEY_WINDOW_MS) return null;
+  s.lastAlertKey = { ...(s.lastAlertKey ?? {}), [group]: session.sessionKey };
+  // Only collapse when the *other* key of the pair already announced it; a repeat on the
+  // same key is a new event (the reducer already dedupes same-key repeats).
+  if (now - last < CROSS_KEY_WINDOW_MS && lastKey !== undefined && lastKey !== session.sessionKey) return null;
   const alert: AlertRecord = { id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now, label: session.label, read: false, renotifyCount: 0 };
   s.alerts.push(alert);
   void showSystemAlert(alert, settings, false);
   return alert;
 }
 
-async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat: boolean) {
-  if (settings.doNotDisturb) return;
+async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat: boolean, force = false) {
+  const d = force ? { system: true, sound: settings.soundEnabled } : deliveryFor(settings, alert.sessionKey, alert.state, Date.now());
+  if (!d.system) return;
   const state = alert.state as NotifyState;
   const needsAction = state === 'needs_approval' || state === 'needs_input';
   await chrome.notifications.create(alert.id, {
@@ -50,9 +58,9 @@ async function showSystemAlert(alert: AlertRecord, settings: Settings, isRepeat:
     message: needsAction ? 'Claude Code가 사용자를 기다리고 있습니다. 클릭하면 세션으로 이동합니다.' : '클릭하면 세션으로 이동합니다.',
     priority: needsAction ? 2 : 1,
     requireInteraction: needsAction,
-    silent: settings.soundEnabled, // our own sound replaces the OS default when enabled
+    silent: d.sound, // our own sound replaces the OS default when enabled
   });
-  if (settings.soundEnabled) await playSound(soundFor(state), settings.volume).catch(() => {});
+  if (d.sound) await playSound(soundFor(state), settings.volume).catch(() => {});
 }
 
 async function refreshBadge(s: PersistedState) {
@@ -163,7 +171,7 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       return true;
     case 'panel:test-notification':
       void getSettings().then((st) =>
-        showSystemAlert({ id: `ad:test:${Date.now()}`, sessionKey: 'test', state: 'needs_approval', at: Date.now(), label: '테스트', read: false, renotifyCount: 0 }, { ...st, doNotDisturb: false }, false),
+        showSystemAlert({ id: `ad:test:${Date.now()}`, sessionKey: 'test', state: 'needs_approval', at: Date.now(), label: '테스트', read: false, renotifyCount: 0 }, st, false, true),
       ).then(() => reply({ ok: true }));
       return true;
     case 'panel:mark-all-read':

@@ -1,8 +1,16 @@
-import { TONES, type SoundKind } from './tones';
+import { soundDecision, TONES, type SoundKind } from './tones';
 
 let ctx: AudioContext | null = null;
+let last: { kind: SoundKind; at: number } | null = null;
+let playing: OscillatorNode[] = [];
 
 function play(kind: SoundKind, volume: number) {
+  const now = Date.now();
+  const decision = soundDecision(last, kind, now);
+  if (decision === 'skip') return;
+  if (decision === 'replace') for (const o of playing) { try { o.stop(); } catch { /* already stopped */ } }
+  playing = [];
+  last = { kind, at: now };
   ctx ??= new AudioContext();
   const t0 = ctx.currentTime + 0.02;
   for (const [freq, start, dur] of TONES[kind]) {
@@ -15,6 +23,7 @@ function play(kind: SoundKind, volume: number) {
     gain.gain.linearRampToValueAtTime(v, t0 + start + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
     osc.connect(gain).connect(ctx.destination);
+    playing.push(osc);
     osc.start(t0 + start);
     osc.stop(t0 + start + dur + 0.05);
   }
