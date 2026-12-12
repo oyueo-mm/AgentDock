@@ -16,9 +16,15 @@ if (m.externally_connectable) errors.push('externally_connectable must not be se
 
 // No network calls to third parties in shipped code.
 const files = ['background/sw.js', 'content/claude-isolated.js', 'content/claude-main.js', 'sidepanel/sidepanel.js', 'offscreen.js'];
+// Approved exception (2026-12-12): one unauthenticated GET of this repo's public release list.
+const ALLOWED_FETCH_URL = 'https://api.github.com/repos/oyueo-mm/AgentDock/releases?per_page=10';
 for (const f of files) {
   const src = await readFile(`dist/${f}`, 'utf8');
-  if (/\bfetch\(|XMLHttpRequest|WebSocket\(|sendBeacon/.test(src)) errors.push(`network API used in ${f}`);
+  if (/XMLHttpRequest|WebSocket\(|sendBeacon|EventSource\(/.test(src)) errors.push(`network API used in ${f}`);
+  const fetches = src.match(/\bfetch\(/g) ?? [];
+  if (fetches.length === 0) continue;
+  const okFetch = f === 'background/sw.js' && fetches.length === 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`) && /credentials:\s*"omit"/.test(src);
+  if (!okFetch) errors.push(`fetch() not allowed in ${f} (only the release check in the service worker)`);
 }
 
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }

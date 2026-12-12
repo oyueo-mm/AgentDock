@@ -4,6 +4,7 @@ import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, Ses
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
 import { playSound } from './sound';
+import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
 import { getSettings, withState, type PersistedState } from './storage';
 
 const HEARTBEAT_LOST_MS = 5 * 60_000;
@@ -174,6 +175,9 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
         showSystemAlert({ id: `ad:test:${Date.now()}`, sessionKey: 'test', state: 'needs_approval', at: Date.now(), label: '테스트', read: false, renotifyCount: 0 }, st, false, true),
       ).then(() => reply({ ok: true }));
       return true;
+    case 'panel:check-update':
+      void runUpdateCheck(true).then((u) => reply(u));
+      return true;
     case 'panel:mark-all-read':
       void withState(async (s) => { for (const a of s.alerts) a.read = true; await refreshBadge(s); }).then(() => reply({ ok: true }));
       return true;
@@ -221,7 +225,7 @@ async function findTabFor(sess: SessionRecord): Promise<chrome.tabs.Tab | undefi
 
 chrome.notifications.onClicked.addListener((id) => {
   void chrome.notifications.clear(id);
-  if (!id.startsWith('ad:') || id.startsWith('ad:test:')) return;
+  if (!id.startsWith('ad:') || id.startsWith('ad:test:') || id.startsWith('ad:update:')) return;
   const key = id.slice(3, id.lastIndexOf(':'));
   void focusSession(key);
 });
@@ -299,4 +303,38 @@ chrome.runtime.onInstalled.addListener(async () => {
     await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content/claude-main.js'], world: 'MAIN' }).catch(() => {});
     await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['content/claude-isolated.js'] }).catch(() => {});
   }
+});
+
+// ---------- update check (public GitHub Releases, every 6h + manual) ----------
+
+async function runUpdateCheck(manual: boolean): Promise<UpdateState> {
+  const current = chrome.runtime.getManifest().version;
+  const prev = (await chrome.storage.local.get('update')).update as UpdateState | undefined;
+  const result = await checkForUpdate(current);
+  const next: UpdateState = { ...result, notifiedVersion: prev?.notifiedVersion };
+  // A failed check keeps the last known release so the banner doesn't flicker.
+  if (!result.latest && prev?.latest) { next.latest = prev.latest; next.available = prev.available && prev.current === current; }
+  if (next.available && next.latest && next.notifiedVersion !== next.latest.version && !manual) {
+    next.notifiedVersion = next.latest.version;
+    await chrome.notifications.create(`ad:update:${next.latest.version}`, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+      title: `AgentDock ${next.latest.version} 업데이트 가능`,
+      message: `현재 ${current}. 클릭하면 릴리스 페이지와 업데이트 방법을 엽니다. 설정과 기록은 유지됩니다.`,
+      priority: 0,
+    });
+  }
+  await chrome.storage.local.set({ update: next });
+  return next;
+}
+
+chrome.alarms.create('update-check', { periodInMinutes: CHECK_PERIOD_MINUTES, delayInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'update-check') void runUpdateCheck(false); });
+chrome.notifications.onClicked.addListener((id) => {
+  if (!id.startsWith('ad:update:')) return;
+  void chrome.notifications.clear(id);
+  void chrome.storage.local.get('update').then((r) => {
+    const u = r.update as UpdateState | undefined;
+    if (u?.latest?.url) void chrome.tabs.create({ url: u.latest.url });
+  });
 });

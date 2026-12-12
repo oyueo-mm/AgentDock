@@ -41,3 +41,7 @@ pre { white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto;
 .mode { padding: 0 5px; font-size: 12px; }
 .mode-all { visibility: hidden; }
 .sessions li:hover .mode-all { visibility: visible; }
+.update { background: #e8f0fe; padding: 7px 10px; font-size: 12px; display: grid; gap: 3px; }
+@media (prefers-color-scheme: dark) { .update { background: #1f2a3d; } }
+.update a { color: var(--working); }
+.version { margin-top: 16px; font-size: 11px; }

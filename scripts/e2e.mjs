@@ -16,6 +16,16 @@ const ctx = await chromium.launchPersistentContext(await mkdtemp(path.join(tmpdi
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
 });
 await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixture }));
+// Fake GitHub release list (no real request to GitHub in tests).
+let releaseRequests = 0;
+let releaseHeaders = {};
+await ctx.route('https://api.github.com/**', (r) => {
+  releaseRequests++;
+  releaseHeaders = r.request().headers();
+  r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify([
+    { tag_name: 'v9.0.0', draft: false, html_url: 'https://github.com/oyueo-mm/AgentDock/releases/tag/v9.0.0', published_at: '2026-12-12T00:00:00Z', assets: [] },
+  ]) });
+});
 await ctx.grantPermissions(['notifications'], { origin: 'https://claude.ai' });
 
 let [sw] = ctx.serviceWorkers();
@@ -153,6 +163,19 @@ await step('no duplicate tab when focusing an open session', async () => {
   await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:test-sound', kind: 'attention' }));
   const ctxs = await sw.evaluate(() => chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }));
   assert.equal(ctxs.length, 1, 'offscreen audio document created');
+  await panel.close();
+});
+await step('manual update check: newer release shown, no credentials sent', async () => {
+  const panel = await ctx.newPage();
+  const extId = new URL(sw.url()).host;
+  await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  const u = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:check-update' }));
+  if (releaseRequests === 0) throw new Error('release request not intercepted (route did not apply to SW fetch)');
+  assert.equal(u.available, true);
+  assert.equal(u.latest.version, '9.0.0');
+  assert.ok(!('authorization' in releaseHeaders) && !('cookie' in releaseHeaders), 'no credentials');
+  await panel.reload();
+  await panel.waitForSelector('#updateBar:not([hidden])', { timeout: 3000 });
   await panel.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
