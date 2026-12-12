@@ -1,0 +1,16 @@
+{
+  "name": "@agentdock/harness",
+  "version": "0.0.1",
+  "private": true,
+  "description": "AgentDock harness core: deterministic workflow engine (state machine + DAG). No network, no LLM calls.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}
