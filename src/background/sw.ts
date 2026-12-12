@@ -3,7 +3,7 @@ import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings, ThreadInfo } from '../core/types';
 import { acknowledgeOpen, acknowledgeSubmit, applySidebarSignal, refreshReporter, stateForSignal, type SidebarSignal } from '../core/project-signal';
 import { projectKeyOf } from '../core/alert-policy';
-import { buildReport, type FeedbackKind } from '../core/report';
+import { buildReport, FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
 import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
@@ -323,7 +323,10 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:report': {
       // "Wrong alert" / "missed alert": mark it locally and hand back privacy-safe grounds to copy.
       const m = msg as PanelMessage & { alertId?: string; feedback?: FeedbackKind };
-      const kind: FeedbackKind = m.feedback ?? 'nothing-to-do';
+      // Only the extension's own panel may report (never a web page's content script).
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false;
+      const kind = m.feedback;
+      if (!kind || !(kind in FEEDBACK_LABEL)) { reply({ ok: false }); return false; }
       void withState(async (s, settings) => {
         const now = Date.now();
         const alert = m.alertId ? s.alerts.find((a) => a.id === m.alertId) : undefined;

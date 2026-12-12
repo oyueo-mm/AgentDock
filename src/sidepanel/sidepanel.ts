@@ -87,6 +87,7 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
 function reportControls(a: PersistedState['alerts'][number]): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'report';
+  wrap.onclick = (e) => e.stopPropagation(); // never open the thread from the report area
   if (a.feedback) {
     wrap.textContent = `신고함: ${FEEDBACK_LABEL[a.feedback.kind as FeedbackKind] ?? a.feedback.kind}`;
     return wrap;
@@ -95,27 +96,37 @@ function reportControls(a: PersistedState['alerts'][number]): HTMLElement {
   open.className = 'ghost';
   open.textContent = '잘못된 알림';
   open.title = '이 알림이 틀렸다고 기록하고, 개인정보를 뺀 감지 근거를 복사합니다 (전송하지 않음)';
-  open.onclick = (e) => {
-    e.stopPropagation();
+  const expand = () => {
     open.remove();
     for (const k of ['nothing-to-do', 'wrong-state', 'wrong-target', 'duplicate'] as FeedbackKind[]) {
       const b = document.createElement('button');
       b.className = 'ghost';
       b.dataset.feedback = k;
       b.textContent = FEEDBACK_LABEL[k];
-      b.onclick = (ev) => { ev.stopPropagation(); void report(k, a.id); };
+      b.onclick = (ev) => { ev.stopPropagation(); expandedReport = null; void report(k, a.id); };
       wrap.append(b);
     }
   };
+  // The history re-renders on every storage change; keep the choices open across re-renders.
+  open.onclick = (e) => { e.stopPropagation(); expandedReport = a.id; expand(); };
   wrap.append(open);
+  if (expandedReport === a.id) expand();
   return wrap;
 }
 
-async function report(kind: FeedbackKind, alertId?: string) {
-  const r = await send<{ ok: boolean; text: string }>({ type: 'panel:report', feedback: kind, alertId });
+let expandedReport: string | null = null;
 
-  await navigator.clipboard.writeText(r.text).catch(() => {});
-  $('reportMsg').textContent = '기록했고, 감지 근거를 클립보드에 복사했습니다 (이름·주소·대화 내용 제외). 필요하면 개발 스레드에 붙여 주세요.';
+async function report(kind: FeedbackKind, alertId?: string) {
+  const r = await send<{ ok: boolean; text?: string } | undefined>({ type: 'panel:report', feedback: kind, alertId }).catch(() => undefined);
+  const box = $<HTMLTextAreaElement>('reportText');
+  if (!r?.ok || !r.text) { $('reportMsg').textContent = '기록하지 못했습니다. 패널을 다시 열고 시도해 주세요.'; return; }
+  box.value = r.text;
+  const copied = await navigator.clipboard.writeText(r.text).then(() => true, () => false);
+  box.hidden = copied;
+  const scope = kind === 'missed' ? ' 놓친 알림 신고에는 모든 탭의 감지 상태와 최근 알림 10건의 근거가 들어갑니다.' : '';
+  $('reportMsg').textContent = (copied
+    ? '기록했고, 감지 근거를 클립보드에 복사했습니다 (이름·주소·대화 내용 제외). 필요하면 개발 스레드에 붙여 주세요.'
+    : '기록했습니다. 복사는 실패했으니 아래 내용을 직접 복사해 주세요 (이름·주소·대화 내용 제외).') + scope;
 }
 
 function renderHistory(state: PersistedState) {

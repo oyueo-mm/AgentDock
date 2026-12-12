@@ -383,6 +383,7 @@ await step('user answers in the thread (composer Enter) -> the next request aler
 });
 await step('missed-alert guard: approval in a background tab alerts even with skip-when-viewing on', async () => {
   await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: true } })));
+  try {
   const bg = await ctx.newPage();
   await bg.goto('https://claude.ai/code/session_bg1');
   const bk = 'claude-code-web:session_bg1';
@@ -401,9 +402,15 @@ await step('missed-alert guard: approval in a background tab alerts even with sk
   await new Promise((r) => setTimeout(r, 1200));
   await bg.evaluate(() => { window.fake.reply('done'); window.fake.working(false); });
   await waitFor('completed', async () => (await state()).sessions[bk]?.state === 'completed');
-  assert.ok((await state()).alerts.some((x) => x.sessionKey === bk && x.state === 'completed'));
+  await new Promise((r) => setTimeout(r, 400));
+  const c = (await state()).alerts.filter((x) => x.sessionKey === bk && x.state === 'completed').at(-1);
+  assert.ok(c, 'completion recorded');
+  assert.equal(c.suppressed, undefined, 'completion not suppressed');
+  assert.ok((await notifIds()).includes(c.id), 'completion system notification shown');
   await bg.close();
-  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: false } })));
+  } finally {
+    await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: false } })));
+  }
 });
 await step('wrong-alert report: marks the alert and copies grounds without names/URLs', async () => {
   const panel = await ctx.newPage();
@@ -420,8 +427,13 @@ await step('wrong-alert report: marks the alert and copies grounds without names
   await panel.reload();
   await panel.evaluate(() => { document.getElementById('history').closest('details').open = true; });
   await panel.locator('#history li .report button').first().click();
+  const pagesBefore = ctx.pages().length;
   await panel.locator('#history li .report button[data-feedback="duplicate"]').first().click();
   await waitFor('ui report', async () => ((await state()).feedbackLog ?? []).some((f) => f.kind === 'duplicate'));
+  await waitFor('report message', async () => (await panel.locator('#reportMsg').innerText()).includes('기록했'));
+  assert.equal(ctx.pages().length, pagesBefore, 'reporting must not open the thread');
+  const bad = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:report', feedback: 'bogus' }));
+  assert.equal(bad.ok, false, 'unknown feedback kind rejected');
   await panel.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
