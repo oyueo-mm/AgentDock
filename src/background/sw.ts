@@ -3,6 +3,7 @@ import { sessionKeyFromUrl } from '../core/session-key';
 import type { AlertRecord, ContentMessage, DetectorDiagnostics, Observation, SessionRecord, SessionState, Settings, ThreadInfo } from '../core/types';
 import { acknowledgeOpen, acknowledgeSubmit, applySidebarSignal, refreshReporter, stateForSignal, type SidebarSignal } from '../core/project-signal';
 import { projectKeyOf } from '../core/alert-policy';
+import { buildReport, type FeedbackKind } from '../core/report';
 import { soundFor } from '../offscreen/tones';
 import { deliveryFor } from '../core/alert-policy';
 import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
@@ -319,6 +320,30 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:open-link':
       void openLink(String((msg as PanelMessage & { url?: string }).url ?? '')).then((r) => reply(r));
       return true;
+    case 'panel:report': {
+      // "Wrong alert" / "missed alert": mark it locally and hand back privacy-safe grounds to copy.
+      const m = msg as PanelMessage & { alertId?: string; feedback?: FeedbackKind };
+      const kind: FeedbackKind = m.feedback ?? 'nothing-to-do';
+      void withState(async (s, settings) => {
+        const now = Date.now();
+        const alert = m.alertId ? s.alerts.find((a) => a.id === m.alertId) : undefined;
+        if (alert) alert.feedback = { kind, at: now };
+        s.feedbackLog = [...(s.feedbackLog ?? []), { kind, at: now, state: alert?.state, reason: alert?.reason }].slice(-100);
+        const key = alert?.sessionKey;
+        return buildReport({
+          version: chrome.runtime.getManifest().version,
+          now,
+          kind,
+          alert,
+          session: key ? s.sessions[key] : undefined,
+          signal: key ? s.projectSignals?.[projectKeyOf(key)] : undefined,
+          related: key ? s.alerts.filter((a) => projectKeyOf(a.sessionKey) === projectKeyOf(key)) : s.alerts,
+          diag: [...diagByTab.values()],
+          settings,
+        });
+      }).then((text) => reply({ ok: true, text }));
+      return true;
+    }
     case 'panel:mark-all-read':
       void withState(async (s) => { for (const a of s.alerts) a.read = true; await refreshBadge(s); }).then(() => reply({ ok: true }));
       return true;

@@ -3,6 +3,7 @@ import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
 import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
 import { initIdeaDockUi } from './ideadock-ui';
+import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
 import { initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
@@ -82,6 +83,41 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
   }
 }
 
+/** One-click "this alert was wrong": records it locally and copies privacy-safe grounds. */
+function reportControls(a: PersistedState['alerts'][number]): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'report';
+  if (a.feedback) {
+    wrap.textContent = `신고함: ${FEEDBACK_LABEL[a.feedback.kind as FeedbackKind] ?? a.feedback.kind}`;
+    return wrap;
+  }
+  const open = document.createElement('button');
+  open.className = 'ghost';
+  open.textContent = '잘못된 알림';
+  open.title = '이 알림이 틀렸다고 기록하고, 개인정보를 뺀 감지 근거를 복사합니다 (전송하지 않음)';
+  open.onclick = (e) => {
+    e.stopPropagation();
+    open.remove();
+    for (const k of ['nothing-to-do', 'wrong-state', 'wrong-target', 'duplicate'] as FeedbackKind[]) {
+      const b = document.createElement('button');
+      b.className = 'ghost';
+      b.dataset.feedback = k;
+      b.textContent = FEEDBACK_LABEL[k];
+      b.onclick = (ev) => { ev.stopPropagation(); void report(k, a.id); };
+      wrap.append(b);
+    }
+  };
+  wrap.append(open);
+  return wrap;
+}
+
+async function report(kind: FeedbackKind, alertId?: string) {
+  const r = await send<{ ok: boolean; text: string }>({ type: 'panel:report', feedback: kind, alertId });
+
+  await navigator.clipboard.writeText(r.text).catch(() => {});
+  $('reportMsg').textContent = '기록했고, 감지 근거를 클립보드에 복사했습니다 (이름·주소·대화 내용 제외). 필요하면 개발 스레드에 붙여 주세요.';
+}
+
 function renderHistory(state: PersistedState) {
   const ul = $('history');
   ul.replaceChildren();
@@ -94,6 +130,7 @@ function renderHistory(state: PersistedState) {
     why.className = 'why';
     why.textContent = `${a.reason ?? '근거 기록 없음'}${a.suppressed === 'viewing' ? ' · 보고 있던 화면이라 알림 생략' : ''}`;
     li.append(why);
+    li.append(reportControls(a));
     li.onclick = () => void send({ type: 'panel:focus', sessionKey: a.sessionKey, targetUrl: a.targetUrl });
     ul.append(li);
   }
@@ -205,6 +242,7 @@ async function init() {
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
+  $('reportMissed').onclick = () => void report('missed');
   chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') void load(); });
   setInterval(() => void load(), 30_000); // keep "n분 전" fresh
 }

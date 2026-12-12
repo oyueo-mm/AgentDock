@@ -381,6 +381,49 @@ await step('user answers in the thread (composer Enter) -> the next request aler
   await waitFor('reset', async () => (await state()).sessions[PK]?.state === 'idle');
   await tp.close();
 });
+await step('missed-alert guard: approval in a background tab alerts even with skip-when-viewing on', async () => {
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: true } })));
+  const bg = await ctx.newPage();
+  await bg.goto('https://claude.ai/code/session_bg1');
+  const bk = 'claude-code-web:session_bg1';
+  await waitFor('bg seen', async () => (await state()).sessions[bk]);
+  await page.bringToFront(); // the user looks at another session
+  await bg.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('approval', async () => (await state()).sessions[bk]?.state === 'needs_approval');
+  await new Promise((r) => setTimeout(r, 400));
+  const a = (await state()).alerts.filter((x) => x.sessionKey === bk).at(-1);
+  assert.equal(a?.state, 'needs_approval');
+  assert.equal(a.suppressed, undefined, 'not suppressed: the user was not viewing it');
+  assert.ok((await notifIds()).includes(a.id), 'system notification shown');
+  // and its completion with a new reply is not missed either
+  await bg.evaluate(() => window.fake.approval(false));
+  await waitFor('w', async () => (await state()).sessions[bk]?.state === 'working');
+  await new Promise((r) => setTimeout(r, 1200));
+  await bg.evaluate(() => { window.fake.reply('done'); window.fake.working(false); });
+  await waitFor('completed', async () => (await state()).sessions[bk]?.state === 'completed');
+  assert.ok((await state()).alerts.some((x) => x.sessionKey === bk && x.state === 'completed'));
+  await bg.close();
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, skipWhenViewing: false } })));
+});
+await step('wrong-alert report: marks the alert and copies grounds without names/URLs', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  const target = (await state()).alerts.at(-1);
+  const r = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'panel:report', feedback: 'nothing-to-do', alertId: id }), target.id);
+  assert.ok(r.ok);
+  const rep = JSON.parse(r.text);
+  assert.equal(rep.feedback, 'nothing-to-do');
+  assert.ok(rep.alert.reason);
+  for (const secret of ['Fake Project', 'E2E fake', 'chan_', 'session_', 'https://', 'thread=']) assert.ok(!r.text.includes(secret), `report leaks ${secret}`);
+  assert.equal((await state()).alerts.find((a) => a.id === target.id).feedback.kind, 'nothing-to-do');
+  // UI path: the history row offers the report buttons
+  await panel.reload();
+  await panel.evaluate(() => { document.getElementById('history').closest('details').open = true; });
+  await panel.locator('#history li .report button').first().click();
+  await panel.locator('#history li .report button[data-feedback="duplicate"]').first().click();
+  await waitFor('ui report', async () => ((await state()).feedbackLog ?? []).some((f) => f.kind === 'duplicate'));
+  await panel.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

@@ -15,6 +15,8 @@ export interface PersistedState {
   usage?: UsageSnapshot;
   /** Per project/session sidebar signal generations (alert identity across tabs, reloads and updates). */
   projectSignals?: Record<string, ProjectSignalState>;
+  /** Local log of the user's "wrong alert" / "missed alert" reports (no names or URLs). */
+  feedbackLog?: Array<{ kind: string; at: number; state?: string; reason?: string }>;
 }
 
 const EMPTY: PersistedState = { sessions: {}, lastNotified: {}, alerts: [], tabs: {}, heartbeats: {}, lastAlertAt: {} };
