@@ -2,6 +2,7 @@ import { STATE_LABEL_KO } from '../core/reducer';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
 import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
+import { initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
 const MODE_TITLE: Record<AlertMode, string> = { all: '모든 알림 (클릭: 승인·응답만)', attention: '승인·응답 대기만 알림 (클릭: 끄기)', off: '알림 끔, 기록만 (클릭: 모두 켜기)' };
@@ -51,6 +52,8 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
     meta.className = 'meta';
     meta.textContent = `${STATE_LABEL_KO[s.state]} · ${ago(s.stateSince)}${s.confidence === 'low' ? ' · 낮은 신뢰도' : ''}`;
     body.append(label, meta);
+    const links = linkButtons(s.sessionKey);
+    if (links) body.append(links);
     const forget = document.createElement('button');
     forget.className = 'forget ghost';
     forget.textContent = '×';
@@ -122,6 +125,7 @@ async function load() {
   const r = await send<{ state: PersistedState; settings: Settings; diag: Record<string, DetectorDiagnostics> }>({ type: 'panel:get' });
   settings = r.settings;
   lastDiag = r.diag;
+  await loadWorkspace(Object.values(r.state.sessions), r.settings);
   renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
   renderPause();
@@ -180,6 +184,14 @@ async function init() {
     void chrome.storage.local.set({ settings });
   }));
   $('resume').onclick = () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); };
+  initWorkspaceUi(() => [
+    { id: 'pause30', title: '알림 30분 일시 중지', run: () => { settings = { ...settings, pausedUntil: Date.now() + 30 * 60_000 }; void chrome.storage.local.set({ settings }); } },
+    { id: 'resume', title: '알림 다시 켜기', run: () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); } },
+    { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(load) },
+    { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },
+    { id: 'queue', title: '지시문 대기열 열기', run: () => { ($('queueBox') as HTMLDetailsElement).open = true; $('qText').focus(); } },
+    { id: 'links', title: '프로젝트 링크 설정', run: () => { ($('linksBox') as HTMLDetailsElement).open = true; } },
+  ]);
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
