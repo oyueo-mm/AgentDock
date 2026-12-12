@@ -3,6 +3,7 @@ import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
 import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
 import { initIdeaDockUi } from './ideadock-ui';
+import { initSnapPromptUi } from './snapprompt-ui';
 import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
 import { initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
@@ -229,6 +230,7 @@ function renderUpdate(u: UpdateView | undefined) {
 let renderedSettings = false;
 async function init() {
   await initIdeaDockUi();
+  initSnapPromptUi();
   await load();
   if (!renderedSettings) { renderSettings(); renderedSettings = true; }
   document.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => void saveSettings()));
