@@ -40,6 +40,8 @@ export interface SnapResult {
 const TARGETS: SnapTarget[] = ['claude', 'chatgpt', 'codex', 'other'];
 const MAX_TEXT = 20_000;
 const MAX_IMAGES = 20;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 
 /**
  * Accept only `snapprompt/result` v1 from the SnapPrompt origin, for a project token we issued.
@@ -58,12 +60,16 @@ export function acceptResult(
   if (typeof d.markdown !== 'string' || !d.markdown.trim()) return { ok: false, reason: 'empty' };
   const target = TARGETS.includes(d.target as SnapTarget) ? (d.target as SnapTarget) : 'other';
   const images: SnapResult['images'] = [];
+  let total = 0;
+  const pngOk = (b: unknown): b is Blob =>
+    b instanceof Blob && b.type === 'image/png' && b.size <= MAX_IMAGE_BYTES && total + b.size <= MAX_TOTAL_BYTES;
   for (const im of Array.isArray(d.images) ? d.images.slice(0, MAX_IMAGES) : []) {
     const x = im as Record<string, unknown>;
-    if (x && x.png instanceof Blob && x.png.type === 'image/png') {
+    if (x && pngOk(x.png)) {
+      total += x.png.size;
       images.push({ name: String(x.name ?? '').slice(0, 80), png: x.png, width: Number(x.width) || 0, height: Number(x.height) || 0 });
     }
   }
-  const composite = d.composite instanceof Blob && d.composite.type === 'image/png' ? d.composite : undefined;
+  const composite = pngOk(d.composite) ? d.composite : undefined;
   return { ok: true, projectKey, result: { project: d.project as string, target, markdown: d.markdown.slice(0, MAX_TEXT), images, composite } };
 }

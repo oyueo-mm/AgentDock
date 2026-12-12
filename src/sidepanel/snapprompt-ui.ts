@@ -2,14 +2,15 @@ import { acceptResult, projectToken, snapPromptUrl, type SnapResult } from '../c
 import { queueDraft, workspaceProjects } from './workspace-ui';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-/** Windows we opened; results are only taken from these (plus the origin/format checks). */
-const opened = new Set<Window>();
+/** Windows we opened → the project token each was opened for; results are only taken from these. */
+const opened = new Map<Window, string>();
 /** Images arrive with the result and stay in this panel's memory only (never stored or sent). */
 let lastImages: { label: string; blobs: Blob[] } | null = null;
 
 export function openSnapPrompt(projectKey: string) {
   const w = window.open(snapPromptUrl(projectKey, 'claude', location.origin), '_blank');
-  if (w) opened.add(w);
+  for (const win of opened.keys()) if (win.closed) opened.delete(win);
+  if (w) opened.set(w, projectToken(projectKey));
   else $('snapMsg').textContent = 'SnapPrompt 창을 열지 못했습니다.';
 }
 
@@ -43,9 +44,12 @@ function render(msg: string) {
 
 export function initSnapPromptUi() {
   window.addEventListener('message', (ev) => {
-    if (!(ev.source && opened.has(ev.source as Window))) return;
-    const r = acceptResult(ev.data, ev.origin, tokens());
-    if (!r.ok) { if (r.reason !== 'format') render(`SnapPrompt 결과를 받지 않았습니다 (${r.reason}).`); return; }
+    const expected = ev.source ? opened.get(ev.source as Window) : undefined;
+    if (!expected) return;
+    // A window may only deliver for the project it was opened for.
+    const key = tokens().get(expected);
+    const r = acceptResult(ev.data, ev.origin, key ? new Map([[expected, key]]) : new Map());
+    if (!r.ok) { if (r.reason !== 'format') { lastImages = null; render(`SnapPrompt 결과를 받지 않았습니다 (${r.reason}).`); } return; }
     void receive(r.projectKey, r.result);
   });
 }

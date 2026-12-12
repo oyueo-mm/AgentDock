@@ -34,4 +34,14 @@ describe('acceptResult', () => {
     const r = acceptResult({ ...good, images: [{ name: 'x', png: new Blob(['<svg/>'], { type: 'image/svg+xml' }) }] }, SNAPPROMPT_ORIGIN, tokens);
     expect(r.ok && r.result.images).toEqual([]);
   });
+  it('caps image count/size, truncates text, falls back target, rejects null', () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ name: String(i), png }));
+    const big = new Blob([new Uint8Array(10 * 1024 * 1024 + 1)], { type: 'image/png' });
+    const r = acceptResult({ ...good, images: [...many, { name: 'big', png: big }], markdown: 'a'.repeat(30_000), target: 'zzz', composite: big }, SNAPPROMPT_ORIGIN, tokens);
+    expect(r.ok && r.result.images).toHaveLength(20);
+    expect(r.ok && r.result.markdown.length).toBe(20_000);
+    expect(r.ok && r.result.target).toBe('other');
+    expect(r.ok && r.result.composite).toBeUndefined();
+    expect(acceptResult(null, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'format' });
+  });
 });

@@ -23,3 +23,7 @@ opener.postMessage({ type: 'snapprompt/result', version: 1, project, target, mar
 1. `return` 허용 목록에 `chrome-extension://nhpklcbloldfeobacdhhokdiokoolfce` 추가(정확히 일치).
 2. `window.opener`와 허용된 `return`이 있을 때 "AgentDock으로 보내기" 버튼 표시 → 위 형식으로 `postMessage(…, return)`.
 3. `project` 토큰 형식 `p-[a-z0-9]{8}` (이미 허용 문자 범위 안).
+
+## 보안 메모 (독립 검토 반영)
+- origin 검사는 `https://oyueo-mm.github.io` 단위라 같은 계정의 다른 GitHub Pages도 같은 origin입니다. 그래서 AgentDock이 연 창 핸들과, 그 창을 열 때 지정한 프로젝트 토큰이 모두 일치해야만 받습니다.
+- 이미지는 PNG만, 장당 10MB·합계 50MB·최대 20장까지 받습니다. 텍스트는 20,000자에서 자릅니다.
