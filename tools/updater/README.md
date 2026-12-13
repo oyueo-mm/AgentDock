@@ -4,7 +4,7 @@
 
 ## 처음 한 번: 터미널에서 명령 1줄
 Windows 11의 Smart App Control은 인터넷에서 받은 `.cmd`(setup.cmd 포함)를 차단합니다. 보안 기능을 끄거나 파일 차단을 해제하지 말고, 서명된 Node로 실행하세요.
-0. Node.js가 없으면 터미널에서 `winget install -e --id OpenJS.NodeJS.LTS` (서명된 공식 설치 파일, 설치 후 터미널을 새로 엽니다).
+0. Node.js가 없으면 터미널에서 `winget install -e --id OpenJS.NodeJS.LTS` (서명된 공식 설치 파일. Windows가 설치 확인 창을 띄울 수 있으며 승인은 사용자가 선택, 설치 후 터미널을 새로 엽니다).
 1. 압축 푼 `agentdock-updater` 폴더에서 빈 곳을 우클릭 → **터미널에서 열기** → `node agentdock-update.mjs setup`
    (Smart App Control이 꺼진 PC에서는 `setup.cmd` 더블클릭도 같은 일을 합니다.)
 2. 이미 AgentDock을 쓰고 있으면 그 폴더 경로를 붙여넣고, 처음이면 Enter만 누르세요. 기존 폴더를 쓰면 설정·기록이 그대로입니다.
@@ -16,7 +16,8 @@ Windows 11의 Smart App Control은 인터넷에서 받은 `.cmd`(setup.cmd 포�
 
 ## 업데이트
 ```
-node "%LOCALAPPDATA%\AgentDock\tool\agentdock-update.mjs" update
+node "$env:LOCALAPPDATA\AgentDock\tool\agentdock-update.mjs" update      # PowerShell(기본 터미널)
+node "%LOCALAPPDATA%\AgentDock\tool\agentdock-update.mjs" update         # 명령 프롬프트
 ```
 1. GitHub Releases(공개, 토큰 없음)에서 최신 **안정 버전**(태그 `vX.Y.Z`)을 찾습니다.
 2. ZIP을 받아 **SHA-256**을 GitHub가 제공하는 digest와 릴리스의 `SHA256SUMS` 둘 다와 비교합니다. 하나라도 다르면 중단합니다.

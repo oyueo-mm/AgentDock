@@ -31,6 +31,7 @@ SAC는 인터넷에서 받은 `.bat/.cmd/.ps1/.js/.vbs/.lnk` 등 40개 확장자
 
 ## 확장 ID·데이터 이전 (C 선택 시)
 - 스토어 ID는 스토어가 정한다. 현재 `key`로 고정한 개발용 ID(`nhpklcbloldfeobacdhhokdiokoolfce`)는 스토어에서 유지할 수 없다. 공식 문서는 반대로 "스토어 항목의 공개키를 개발용 manifest에 넣어" 같은 ID를 쓰는 방법만 안내한다(https://developer.chrome.com/docs/extensions/reference/manifest/key).
+- 스토어 업로드 ZIP에는 `key` 필드를 넣으면 안 되므로 스토어용 빌드에서 제거한다.
 - 따라서 **첫 업로드 후 그 공개키로 저장소 `key`를 교체**하면 이후 개발판·스토어판·업데이트 도구가 모두 같은 새 ID를 쓴다.
 - `chrome.storage`는 ID별로 분리되어 자동으로 넘어가지 않는다. 이전 방법 두 가지:
   1. (이미 있음) v0.10.0 백업 파일 내보내기 → 스토어판에서 복원(병합). 이미지 포함 선택 가능.
