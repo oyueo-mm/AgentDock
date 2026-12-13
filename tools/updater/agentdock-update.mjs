@@ -97,10 +97,13 @@ function lock() {
       return () => { if (fs.existsSync(p) && fs.readFileSync(p, 'utf8') === me) rm(p); };
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      const cur = readJson(p);
       // A lock older than an hour is from a crashed run (an open confirmation prompt can last minutes).
-      if (cur && Date.now() - cur.at < 60 * 60_000) throw new Error(`다른 업데이트가 진행 중입니다 (pid ${cur.pid}). 끝난 뒤 다시 시도하세요.`);
-      rm(p);
+      // Age comes from the file itself, so a lock caught mid-write is never mistaken for a stale one.
+      let age = 0;
+      try { age = Date.now() - fs.statSync(p).mtimeMs; } catch { continue; }
+      if (age < 60 * 60_000) throw new Error(`다른 업데이트가 진행 중입니다 (pid ${readJson(p)?.pid ?? '?'}). 끝난 뒤 다시 시도하세요.`);
+      // Take over by renaming: only one process can win the rename of the stale file.
+      try { fs.renameSync(p, `${p}.stale-${process.pid}`); rm(`${p}.stale-${process.pid}`); } catch { /* someone else took it */ }
     }
   }
   throw new Error('잠금을 얻지 못했습니다');
@@ -248,8 +251,9 @@ async function cmdStatus() {
 async function cmdCheck() {
   const m = installedManifest();
   const rel = await latest();
-  const newer = !m || compareVersions(rel.version, m.version) > 0;
-  say(newer ? `업데이트 가능: ${m?.version ?? '없음'} → ${rel.version}` : `최신 버전입니다 (${m.version})`);
+  const skipped = (state.skipped ?? []).includes(rel.version);
+  const newer = !skipped && (!m || compareVersions(rel.version, m.version) > 0);
+  say(skipped ? `${rel.version}은(는) 되돌린 버전이라 건너뜁니다 (update --allow ${rel.version})` : newer ? `업데이트 가능: ${m?.version ?? '없음'} → ${rel.version}` : `최신 버전입니다 (${m.version})`);
   writeStatus({ result: newer ? 'available' : 'up-to-date', installed: m?.version ?? null, latest: rel.version });
   return EXIT.ok;
 }
@@ -260,7 +264,10 @@ async function cmdUpdate({ install = false } = {}) {
   if (install && installed) { say(`이미 설치되어 있습니다 (${installed.version}). 'update'를 쓰세요.`); return EXIT.usage; }
   const rel = await latest();
   const allow = opt('allow');
-  if (allow) state.skipped = (state.skipped ?? []).filter((v) => v !== allow);
+  if (allow) {
+    state.skipped = (state.skipped ?? []).filter((v) => v !== allow);
+    fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
+  }
   if ((state.skipped ?? []).includes(rel.version)) {
     say(`${rel.version}은(는) 되돌린 버전이라 건너뜁니다. 다시 설치하려면: update --allow ${rel.version}`);
     writeStatus({ result: 'up-to-date', installed: installed?.version ?? null, latest: rel.version, message: `${rel.version} 건너뜀(되돌림)` });
@@ -359,8 +366,9 @@ async function main() {
     console.log('사용법: agentdock-update <status|check|update|install|rollback> [--dir <확장 폴더>] [--non-interactive]');
     return EXIT.usage;
   }
-  const unlock = ['update', 'install', 'rollback'].includes(cmd) ? lock() : () => {};
+  let unlock = () => {};
   try {
+    if (['update', 'install', 'rollback'].includes(cmd)) unlock = lock();
     return await run();
   } catch (e) {
     say(`실패: ${e.message}`);

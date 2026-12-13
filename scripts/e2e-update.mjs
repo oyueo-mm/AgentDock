@@ -293,6 +293,13 @@ await step('rolled-back version is skipped by later (scheduled) updates until al
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /건너뜁니다/);
   assert.equal(extTree(), before);
+  // --allow takes it off the skip list and keeps that, even when the run then stops for the permission prompt.
+  const r2 = await tool(['update', '--allow', '50.4.0'], { input: 'no\n' });
+  assert.equal(r2.code, 3, r2.out);
+  const r3 = await tool(['update'], { input: 'no\n' });
+  assert.equal(r3.code, 3, r3.out);
+  assert.doesNotMatch(r3.out, /건너뜁니다/);
+  assert.equal(extTree(), before);
 });
 await step('concurrent runs are refused by the lock', async () => {
   fs.writeFileSync(path.join(HOME, 'update.lock'), JSON.stringify({ pid: 1, at: Date.now() }));

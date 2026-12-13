@@ -172,9 +172,10 @@ export function securitySurface(m) {
     })),
     web_accessible_matches: (m.web_accessible_resources ?? []).flatMap((w) => list(w.matches)),
     web_accessible_resources: (m.web_accessible_resources ?? []).flatMap((w) => list(w.resources)),
+    web_accessible_access: (m.web_accessible_resources ?? []).map((w) => JSON.stringify({ extension_ids: list(w.extension_ids), use_dynamic_url: !!w.use_dynamic_url })),
     externally_connectable: m.externally_connectable ? JSON.stringify(m.externally_connectable) : '',
     content_security_policy: m.content_security_policy ? JSON.stringify(m.content_security_policy) : '',
-    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'update_url']
+    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'chrome_settings_overrides', 'update_url']
       .filter((k) => m[k] !== undefined).map((k) => `${k}=${JSON.stringify(m[k])}`),
   };
 }

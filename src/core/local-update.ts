@@ -11,7 +11,7 @@ export interface ManifestLike {
   host_permissions?: string[];
   optional_host_permissions?: string[];
   content_scripts?: Array<{ matches?: string[]; exclude_matches?: string[]; include_globs?: string[]; world?: string; all_frames?: boolean; match_about_blank?: boolean; match_origin_as_fallback?: boolean }>;
-  web_accessible_resources?: Array<{ matches?: string[]; resources?: string[] }>;
+  web_accessible_resources?: Array<{ matches?: string[]; resources?: string[]; extension_ids?: string[]; use_dynamic_url?: boolean }>;
   [k: string]: unknown;
   externally_connectable?: unknown;
   content_security_policy?: unknown;
@@ -44,9 +44,10 @@ export function securitySurface(m: ManifestLike): Record<string, string[]> {
     })),
     web_accessible_matches: (m.web_accessible_resources ?? []).flatMap((w) => list(w.matches)),
     web_accessible_resources: (m.web_accessible_resources ?? []).flatMap((w) => list(w.resources)),
+    web_accessible_access: (m.web_accessible_resources ?? []).map((w) => JSON.stringify({ extension_ids: list(w.extension_ids), use_dynamic_url: !!w.use_dynamic_url })),
     externally_connectable: m.externally_connectable ? [JSON.stringify(m.externally_connectable)] : [],
     content_security_policy: m.content_security_policy ? [JSON.stringify(m.content_security_policy)] : [],
-    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'update_url']
+    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'chrome_settings_overrides', 'update_url']
       .filter((k) => m[k] !== undefined).map((k) => `${k}=${JSON.stringify(m[k])}`),
   };
 }
