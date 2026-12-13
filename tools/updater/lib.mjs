@@ -90,11 +90,19 @@ export function crc32(buf) {
 }
 
 /** Relative, forward-slash path with no traversal, drive, or absolute component. */
+const WIN_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/**
+ * Relative, forward-slash path that is safe on Windows too: no traversal, drive, absolute path,
+ * alternate data stream (':'), reserved device name, or segment ending in a dot/space.
+ */
 export function safeEntryPath(name) {
   if (typeof name !== 'string' || !name || name.length > 300) return null;
-  if (name.includes('\\') || name.includes('\0') || name.startsWith('/') || /^[A-Za-z]:/.test(name)) return null;
+  if (/[\\\0:<>"|?*\x01-\x1f]/.test(name) || name.startsWith('/')) return null;
   const parts = name.split('/');
-  if (parts.some((p) => p === '..' || p === '.')) return null;
+  for (const p of parts) {
+    if (!p || p === '.' || p === '..' || /[. ]$/.test(p) || WIN_RESERVED.test(p)) return null;
+  }
   return name;
 }
 
@@ -157,9 +165,17 @@ export function securitySurface(m) {
     host_permissions: list(m.host_permissions),
     optional_host_permissions: list(m.optional_host_permissions),
     content_script_matches: (m.content_scripts ?? []).flatMap((c) => list(c.matches)),
+    // Where/how scripts run (not which files: renaming a bundle is not a permission change).
+    content_script_scope: (m.content_scripts ?? []).map((c) => JSON.stringify({
+      matches: list(c.matches), exclude_matches: list(c.exclude_matches), include_globs: list(c.include_globs),
+      world: c.world ?? 'ISOLATED', all_frames: !!c.all_frames, match_about_blank: !!c.match_about_blank, match_origin_as_fallback: !!c.match_origin_as_fallback,
+    })),
     web_accessible_matches: (m.web_accessible_resources ?? []).flatMap((w) => list(w.matches)),
+    web_accessible_resources: (m.web_accessible_resources ?? []).flatMap((w) => list(w.resources)),
     externally_connectable: m.externally_connectable ? JSON.stringify(m.externally_connectable) : '',
     content_security_policy: m.content_security_policy ? JSON.stringify(m.content_security_policy) : '',
+    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'update_url']
+      .filter((k) => m[k] !== undefined).map((k) => `${k}=${JSON.stringify(m[k])}`),
   };
 }
 

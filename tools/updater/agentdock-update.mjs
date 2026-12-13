@@ -27,9 +27,9 @@ const cmd = argv[0];
 const opt = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name) => argv.includes(`--${name}`);
 
-const HOME = process.env.AGENTDOCK_HOME || (process.platform === 'win32'
+const HOME = path.resolve(process.env.AGENTDOCK_HOME || (process.platform === 'win32'
   ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'AgentDock')
-  : path.join(os.homedir(), '.local', 'share', 'agentdock'));
+  : path.join(os.homedir(), '.local', 'share', 'agentdock')));
 const STATE = path.join(HOME, 'updater.json');
 const BACKUPS = path.join(HOME, 'backups');
 const LOG = path.join(HOME, 'update.log');
@@ -67,11 +67,14 @@ function listTree(dir, base = dir) {
   return out;
 }
 
+/** Writes files; manifest.json last so a half-written folder never looks like a new version. */
 function writeTree(dir, files) {
-  fs.mkdirSync(dir, { recursive: true });
-  for (const f of files) {
-    const dest = path.join(dir, ...f.path.split('/'));
-    if (!dest.startsWith(path.resolve(dir) + path.sep)) throw new Error(`unsafe path ${f.path}`);
+  const root = path.resolve(dir);
+  fs.mkdirSync(root, { recursive: true });
+  const ordered = [...files.filter((f) => f.path !== 'manifest.json'), ...files.filter((f) => f.path === 'manifest.json')];
+  for (const f of ordered) {
+    const dest = path.join(root, ...f.path.split('/'));
+    if (!dest.startsWith(root + path.sep)) throw new Error(`unsafe path ${f.path}`);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, f.data);
   }
@@ -87,18 +90,35 @@ function installedManifest() {
 
 function lock() {
   const p = path.join(HOME, 'update.lock');
-  const cur = readJson(p);
-  if (cur && Date.now() - cur.at < 10 * 60_000) throw new Error(`다른 업데이트가 진행 중입니다 (pid ${cur.pid}). 10분 뒤 다시 시도하세요.`);
-  fs.writeFileSync(p, JSON.stringify({ pid: process.pid, at: Date.now() }));
-  return () => rm(p);
+  const me = JSON.stringify({ pid: process.pid, at: Date.now(), nonce: Math.random() });
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(p, me, { flag: 'wx' }); // atomic create
+      return () => { if (fs.existsSync(p) && fs.readFileSync(p, 'utf8') === me) rm(p); };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const cur = readJson(p);
+      // A lock older than an hour is from a crashed run (an open confirmation prompt can last minutes).
+      if (cur && Date.now() - cur.at < 60 * 60_000) throw new Error(`다른 업데이트가 진행 중입니다 (pid ${cur.pid}). 끝난 뒤 다시 시도하세요.`);
+      rm(p);
+    }
+  }
+  throw new Error('잠금을 얻지 못했습니다');
 }
 
 // ---------- network (public GitHub only) ----------
 
 async function get(url, { json = false, max = LIMITS.zipBytes } = {}) {
-  if (!ALLOWED_ORIGINS.includes(new URL(url).origin) && !(url === API)) throw new Error(`허용되지 않은 주소: ${new URL(url).origin}`);
-  const res = await fetch(url, { headers: { Accept: json ? 'application/vnd.github+json' : 'application/octet-stream', 'User-Agent': 'agentdock-updater' }, redirect: 'follow' });
-  if (!ALLOWED_ORIGINS.includes(new URL(res.url).origin) && res.url !== API) throw new Error(`허용되지 않은 리디렉션: ${new URL(res.url).origin}`);
+  if (url !== API && !ALLOWED_ORIGINS.includes(new URL(url).origin)) throw new Error(`허용되지 않은 주소: ${new URL(url).origin}`);
+  let res;
+  // Follow redirects by hand so every hop is checked before it is requested.
+  for (let hop = 0; ; hop++) {
+    res = await fetch(url, { headers: { Accept: json ? 'application/vnd.github+json' : 'application/octet-stream', 'User-Agent': 'agentdock-updater' }, redirect: 'manual' });
+    if (res.status < 300 || res.status >= 400) break;
+    const next = new URL(res.headers.get('location') ?? '', url).toString();
+    if (hop >= 5 || new URL(next).protocol !== 'https:' && !TEST || !ALLOWED_ORIGINS.includes(new URL(next).origin)) throw new Error(`허용되지 않은 리디렉션: ${new URL(next).origin}`);
+    url = next;
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > max) throw new Error('응답이 너무 큽니다');
@@ -144,16 +164,35 @@ async function fetchVerified(rel, installed) {
 
 // ---------- backup / swap / rollback ----------
 
-function backup(version) {
+const backupVersion = (d) => d.slice(0, d.lastIndexOf('-'));
+const backupStamp = (d) => Number(d.slice(d.lastIndexOf('-') + 1));
+function listBackups() {
+  if (!fs.existsSync(BACKUPS)) return [];
+  return fs.readdirSync(BACKUPS).filter((d) => /^\d+\.\d+\.\d+-\d+$/.test(d) && fs.statSync(path.join(BACKUPS, d)).isDirectory())
+    .sort((a, b) => backupStamp(a) - backupStamp(b));
+}
+
+/** One backup per version (the newest copy wins), at most KEEP_BACKUPS versions. */
+function backup(version, files) {
   fs.mkdirSync(BACKUPS, { recursive: true });
   const dest = path.join(BACKUPS, `${version}-${Date.now()}`);
-  const files = listTree(extDir);
   writeTree(dest, files);
-  if (treeHash(listTree(dest)) !== treeHash(files)) throw new Error('백업 확인 실패');
-  const all = fs.readdirSync(BACKUPS).filter((d) => fs.statSync(path.join(BACKUPS, d)).isDirectory())
-    .sort((a, b) => Number(a.split('-').pop()) - Number(b.split('-').pop()));
-  for (const old of all.slice(0, Math.max(0, all.length - KEEP_BACKUPS))) rm(path.join(BACKUPS, old));
-  return { dir: dest, hash: treeHash(files) };
+  if (treeHash(listTree(dest)) !== treeHash(files)) { rm(dest); throw new Error('백업 확인 실패'); }
+  return dest;
+}
+function pruneBackups(keepDir) {
+  const all = listBackups();
+  const keep = path.basename(keepDir);
+  for (const d of all) if (d !== keep && backupVersion(d) === backupVersion(keep)) rm(path.join(BACKUPS, d));
+  const rest = listBackups();
+  for (const d of rest.slice(0, Math.max(0, rest.length - KEEP_BACKUPS))) rm(path.join(BACKUPS, d));
+}
+
+/** Make extDir's contents equal `files` in place (no folder rename): overwrite, then delete extras. */
+function replaceInPlace(files) {
+  const keep = new Set(files.map((f) => f.path));
+  writeTree(extDir, files);
+  for (const f of listTree(extDir)) if (!keep.has(f.path)) fs.rmSync(path.join(extDir, ...f.path.split('/')));
 }
 
 /** Replace extDir with `files`. On any failure the previous tree is put back and the error rethrown. */
@@ -168,30 +207,31 @@ function swap(files, previous) {
   let moved = false;
   try {
     try {
+      if (TEST && process.env.AGENTDOCK_UPDATER_TEST_FAIL?.startsWith('rename')) throw new Error('test: folder busy');
       fs.renameSync(extDir, prev);
       moved = true;
     } catch {
-      // Folder busy (e.g. Windows indexer): fall back to replacing files in place.
+      // Folder busy (e.g. Windows indexer/antivirus): replace files in place instead.
     }
     testFail('swap');
+    if (TEST && process.env.AGENTDOCK_UPDATER_TEST_FAIL === 'rename+swap') throw new Error('test failure at swap');
     if (moved) fs.renameSync(staging, extDir);
-    else {
-      const keep = new Set(files.map((f) => f.path));
-      writeTree(extDir, files);
-      for (const f of listTree(extDir)) if (!keep.has(f.path)) fs.rmSync(path.join(extDir, ...f.path.split('/')));
-    }
+    else replaceInPlace(files);
     testFail('verify');
+    if (TEST && process.env.AGENTDOCK_UPDATER_TEST_FAIL === 'rename+verify') throw new Error('test failure at verify');
     if (treeHash(listTree(extDir)) !== want) throw new Error('교체 후 파일 확인 실패');
   } catch (e) {
-    // Roll back: restore the exact previous tree.
-    if (moved) { rm(extDir); fs.renameSync(prev, extDir); }
-    else { rm(extDir); writeTree(extDir, previous.files); }
-    rm(staging);
-    if (treeHash(listTree(extDir)) !== previous.hash) throw new Error(`교체 실패, 롤백 확인도 실패: ${e.message}. 백업 ${previous.backupDir}에서 복원하세요.`);
+    let restored = false;
+    try {
+      if (moved) { if (fs.existsSync(extDir)) rm(extDir); fs.renameSync(prev, extDir); }
+      else replaceInPlace(previous.files);
+      restored = treeHash(listTree(extDir)) === previous.hash;
+    } catch { /* reported below */ }
+    try { rm(staging); } catch { /* leftover staging folder is harmless */ }
+    if (!restored) throw new Error(`교체 실패, 롤백 확인도 실패: ${e.message}. 백업 ${previous.backupDir}에서 복원하세요: rollback`);
     throw new Error(`교체 실패, 이전 버전으로 롤백함: ${e.message}`);
   }
-  rm(prev);
-  rm(staging);
+  for (const d of [prev, staging]) { try { rm(d); } catch { log(`정리 실패(무해): ${d}`); } }
 }
 
 // ---------- commands ----------
@@ -219,6 +259,13 @@ async function cmdUpdate({ install = false } = {}) {
   if (!install && !installed) { say(`설치본이 없습니다: ${extDir}\n처음이면 'install --dir <폴더>'를 쓰거나, 기존 폴더를 --dir로 지정하세요.`); return EXIT.usage; }
   if (install && installed) { say(`이미 설치되어 있습니다 (${installed.version}). 'update'를 쓰세요.`); return EXIT.usage; }
   const rel = await latest();
+  const allow = opt('allow');
+  if (allow) state.skipped = (state.skipped ?? []).filter((v) => v !== allow);
+  if ((state.skipped ?? []).includes(rel.version)) {
+    say(`${rel.version}은(는) 되돌린 버전이라 건너뜁니다. 다시 설치하려면: update --allow ${rel.version}`);
+    writeStatus({ result: 'up-to-date', installed: installed?.version ?? null, latest: rel.version, message: `${rel.version} 건너뜀(되돌림)` });
+    return EXIT.ok;
+  }
   if (installed && compareVersions(rel.version, installed.version) <= 0) {
     say(`최신 버전입니다 (${installed.version})`);
     writeStatus({ result: 'up-to-date', installed: installed.version, latest: rel.version });
@@ -250,13 +297,24 @@ async function cmdUpdate({ install = false } = {}) {
     fs.mkdirSync(path.dirname(extDir), { recursive: true });
     if (fs.existsSync(extDir) && fs.readdirSync(extDir).length) { say(`폴더가 비어 있지 않습니다: ${extDir}`); return EXIT.usage; }
     rm(extDir);
-    writeTree(extDir, pkg.files);
-    if (treeHash(listTree(extDir)) !== treeHash(pkg.files)) throw new Error('설치 확인 실패');
+    try {
+      writeTree(extDir, pkg.files);
+      if (treeHash(listTree(extDir)) !== treeHash(pkg.files)) throw new Error('설치 확인 실패');
+    } catch (e) {
+      rm(extDir);
+      throw e;
+    }
   } else {
     const prevFiles = listTree(extDir);
-    const b = backup(installed.version);
-    say(`백업: ${b.dir}`);
-    swap(pkg.files, { files: prevFiles, hash: b.hash, backupDir: b.dir });
+    const dir = backup(installed.version, prevFiles);
+    say(`백업: ${dir}`);
+    try {
+      swap(pkg.files, { files: prevFiles, hash: treeHash(prevFiles), backupDir: dir });
+    } catch (e) {
+      if (!/롤백 확인도 실패/.test(e.message)) rm(dir); // folder is intact: the extra copy is not needed
+      throw e;
+    }
+    pruneBackups(dir);
   }
   state.extensionDir = extDir;
   fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
@@ -269,8 +327,7 @@ async function cmdUpdate({ install = false } = {}) {
 
 async function cmdRollback() {
   const installed = installedManifest();
-  const all = fs.existsSync(BACKUPS) ? fs.readdirSync(BACKUPS).sort((a, b) => Number(a.split('-').pop()) - Number(b.split('-').pop())) : [];
-  const pick = all.at(-1);
+  const pick = listBackups().filter((d) => backupVersion(d) !== installed?.version).at(-1);
   if (!installed || !pick) { say('되돌릴 백업이 없습니다'); return EXIT.usage; }
   const files = listTree(path.join(BACKUPS, pick));
   const mf = files.find((f) => f.path === 'manifest.json');
@@ -285,8 +342,12 @@ async function cmdRollback() {
   const prevFiles = listTree(extDir);
   swap(files, { files: prevFiles, hash: treeHash(prevFiles), backupDir: path.join(BACKUPS, pick) });
   rm(path.join(BACKUPS, pick));
+  // Don't let a scheduled run put the version we just left straight back.
+  state.skipped = [...new Set([...(state.skipped ?? []), installed.version])];
+  state.extensionDir = extDir;
+  fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
   writeStatus({ result: 'rolled-back', installed: bm.version, previous: installed.version, permissionsConfirmed: true });
-  say(`${installed.version} → ${bm.version} 으로 되돌렸습니다. AgentDock이 1분 안에 다시 로드합니다.`);
+  say(`${installed.version} → ${bm.version} 으로 되돌렸습니다. AgentDock이 1분 안에 다시 로드합니다. ${installed.version}은(는) 이후 자동 업데이트에서 건너뜁니다(다시 받으려면 update --allow ${installed.version}).`);
   return EXIT.ok;
 }
 

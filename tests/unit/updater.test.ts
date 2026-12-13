@@ -46,7 +46,8 @@ describe('updater: zip', () => {
     expect(files[0]!.data.toString()).toBe('{"a":1}');
   });
   it('refuses traversal, absolute, drive, backslash, symlink, duplicate and corrupt entries', () => {
-    for (const name of ['../evil.js', 'a/../../b', '/etc/x', 'C:/x', 'a\\b', './a']) expect(safeEntryPath(name)).toBeNull();
+    for (const name of ['../evil.js', 'a/../../b', '/etc/x', 'C:/x', 'a\\b', './a', 'a:b', 'x/CON', 'nul.txt', 'COM1.js', 'manifest.json.', 'dir /x', 'a//b', 'a?b']) expect(safeEntryPath(name)).toBeNull();
+    for (const name of ['manifest.json', 'background/sw.js', 'icons/icon128.png', 'console.js']) expect(safeEntryPath(name)).toBe(name);
     expect(() => readZip(zipB([{ name: '../evil.js', data: B('x') }]))).toThrow(/unsafe/);
     expect(() => readZip(zipB([{ name: 'link', data: B('/etc'), mode: 0o120777 }]))).toThrow(/symlink/);
     expect(() => readZip(zipB([{ name: 'A.js', data: B('1') }, { name: 'a.js', data: B('2') }]))).toThrow(/duplicate/);
@@ -72,6 +73,15 @@ describe('updater: manifest policy', () => {
     expect(narrower.changed && !narrower.expanded).toBe(true);
     expect(permissionDiff(base, { ...base, content_security_policy: { extension_pages: "script-src 'self'" } }).changed).toBe(true);
     expect(permissionDiff(base, { ...base, version: '1.0.0' }).changed).toBe(false);
+    const cs = (x: object) => ({ ...base, content_scripts: [{ matches: ['https://claude.ai/*'], js: ['a.js'], ...x }] });
+    expect(permissionDiff(cs({}), cs({ js: ['b.js'] })).changed).toBe(false); // renamed bundle is not a permission change
+    expect(permissionDiff(cs({}), cs({ world: 'MAIN' })).changed).toBe(true);
+    expect(permissionDiff(cs({}), cs({ all_frames: true })).changed).toBe(true);
+    for (const extra of [{ sandbox: { pages: ['s.html'] } }, { oauth2: { client_id: 'x' } }, { declarative_net_request: { rule_resources: [] } }, { web_accessible_resources: [{ resources: ['x.js'], matches: ['<all_urls>'] }] }]) {
+      const d = permissionDiff(base, { ...base, ...extra });
+      expect(d.expanded).toBe(true);
+      expect(d.fields).toEqual(permissionChanges(base, { ...base, ...extra }));
+    }
   });
 });
 

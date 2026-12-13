@@ -199,15 +199,30 @@ await step('package with another extension key is refused (data would be lost)',
 await step('failure during the swap rolls back to the exact previous files', async () => {
   const before = extTree();
   publish('50.2.3', pkg('50.2.3'));
-  for (const point of ['swap', 'verify']) {
+  const backupsBefore = fs.readdirSync(path.join(HOME, 'backups')).sort();
+  // folder rename path, and the in-place path used when Windows keeps the folder busy
+  for (const point of ['swap', 'verify', 'rename+swap', 'rename+verify']) {
     const r = await tool(['update'], { fail: point });
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /롤백/);
+    assert.match(r.out, /이전 버전으로 롤백함/);
     assert.equal(extTree(), before, `rolled back after ${point}`);
   }
+  assert.deepEqual(fs.readdirSync(path.join(HOME, 'backups')).sort(), backupsBefore, 'failed attempts leave no extra backups');
+  assert.ok(!fs.readdirSync(root).some((d) => /\.(staging|prev)-/.test(d)), 'no leftover staging folders');
   assert.equal(await runningVersion(), '50.1.0', 'extension untouched');
 });
 
+await step('in-place update (folder busy) installs the new files completely', async () => {
+  const r = await tool(['update'], { fail: 'rename' });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(diskVersion(), '50.2.3');
+  assert.equal(extTree(), treeHash(pkg('50.2.3')));
+  await nudge();
+  await waitFor('reloaded to 50.2.3', async () => (await runningVersion()) === '50.2.3');
+  await dataKept();
+  const versions = fs.readdirSync(path.join(HOME, 'backups')).map((d) => d.slice(0, d.lastIndexOf('-')));
+  assert.equal(new Set(versions).size, versions.length, 'one backup per version');
+});
 // ---------- 4. permission / security changes need the user ----------
 const wider = (v) => pkg(v, (m) => ({ ...m, permissions: [...m.permissions, 'tabs'] }));
 await step('permission change: scheduled run holds it; panel tells the user', async () => {
@@ -266,10 +281,18 @@ await step('files with a different key are never applied', async () => {
 await step('rollback restores the last backup; extension follows; data kept', async () => {
   const r = await tool(['rollback']);
   assert.equal(r.code, 0, r.out);
-  assert.equal(diskVersion(), '50.1.0');
+  assert.equal(diskVersion(), '50.2.3');
   await nudge();
-  await waitFor('rolled back to 50.1.0', async () => (await runningVersion()) === '50.1.0');
+  await waitFor('rolled back to 50.2.3', async () => (await runningVersion()) === '50.2.3');
   await dataKept();
+});
+await step('rolled-back version is skipped by later (scheduled) updates until allowed', async () => {
+  publish('50.4.0', pkg('50.4.0', (m) => ({ ...m, permissions: [...m.permissions, 'tabs'], host_permissions: [...m.host_permissions, 'https://example.com/*'] })));
+  const before = extTree();
+  const r = await tool(['update', '--non-interactive']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /건너뜁니다/);
+  assert.equal(extTree(), before);
 });
 await step('concurrent runs are refused by the lock', async () => {
   fs.writeFileSync(path.join(HOME, 'update.lock'), JSON.stringify({ pid: 1, at: Date.now() }));

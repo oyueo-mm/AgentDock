@@ -23,7 +23,9 @@ for (const f of files) {
   if (/XMLHttpRequest|WebSocket\(|sendBeacon|EventSource\(/.test(src)) errors.push(`network API used in ${f}`);
   // User-approved (2026-12-13): reading the extension's own packaged files via its chrome-extension:// URL
   // is local, not network. Used only in the service worker to notice a folder replaced by the local updater.
-  const local = f === 'background/sw.js' ? (src.match(/\bfetch\(chrome\.runtime\.getURL\(/g) ?? []).length : 0;
+  // Exactly one call, in exactly this form (a bare identifier argument, nothing else inside getURL()).
+  const local = f === 'background/sw.js' ? (src.match(/\bfetch\(chrome\.runtime\.getURL\([A-Za-z_$][\w$]*\), \{ cache: "no-store" \}\)/g) ?? []).length : 0;
+  if (local > 1) errors.push(`more than one local own-file fetch in ${f}`);
   const fetches = (src.match(/\bfetch\(/g) ?? []).length - local;
   if (fetches === 0) continue;
   const okFetch = f === 'background/sw.js' && fetches === 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`) && /credentials:\s*"omit"/.test(src);

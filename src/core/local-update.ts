@@ -10,8 +10,9 @@ export interface ManifestLike {
   optional_permissions?: string[];
   host_permissions?: string[];
   optional_host_permissions?: string[];
-  content_scripts?: Array<{ matches?: string[] }>;
-  web_accessible_resources?: Array<{ matches?: string[] }>;
+  content_scripts?: Array<{ matches?: string[]; exclude_matches?: string[]; include_globs?: string[]; world?: string; all_frames?: boolean; match_about_blank?: boolean; match_origin_as_fallback?: boolean }>;
+  web_accessible_resources?: Array<{ matches?: string[]; resources?: string[] }>;
+  [k: string]: unknown;
   externally_connectable?: unknown;
   content_security_policy?: unknown;
 }
@@ -37,9 +38,16 @@ export function securitySurface(m: ManifestLike): Record<string, string[]> {
     host_permissions: list(m.host_permissions),
     optional_host_permissions: list(m.optional_host_permissions),
     content_script_matches: (m.content_scripts ?? []).flatMap((c) => list(c.matches)),
+    content_script_scope: (m.content_scripts ?? []).map((c) => JSON.stringify({
+      matches: list(c.matches), exclude_matches: list(c.exclude_matches), include_globs: list(c.include_globs),
+      world: c.world ?? 'ISOLATED', all_frames: !!c.all_frames, match_about_blank: !!c.match_about_blank, match_origin_as_fallback: !!c.match_origin_as_fallback,
+    })),
     web_accessible_matches: (m.web_accessible_resources ?? []).flatMap((w) => list(w.matches)),
+    web_accessible_resources: (m.web_accessible_resources ?? []).flatMap((w) => list(w.resources)),
     externally_connectable: m.externally_connectable ? [JSON.stringify(m.externally_connectable)] : [],
     content_security_policy: m.content_security_policy ? [JSON.stringify(m.content_security_policy)] : [],
+    other: ['sandbox', 'declarative_net_request', 'oauth2', 'incognito', 'chrome_url_overrides', 'update_url']
+      .filter((k) => m[k] !== undefined).map((k) => `${k}=${JSON.stringify(m[k])}`),
   };
 }
 
