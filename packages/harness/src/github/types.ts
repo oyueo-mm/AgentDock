@@ -155,4 +155,34 @@ export interface SchedulerResult {
   statuses: TaskStatus[];
   notices: string[];
   dispatchesLast24h: number;
+  /** Present when the run was evaluated against `.harness/experiment.json`. */
+  experiment?: ExperimentStatus;
+}
+
+/**
+ * `.harness/experiment.json` — the user's approval for one bounded run of automation.
+ * Changed only by a user-reviewed PR. A new approval = a new `id` (and `approvedAt`).
+ */
+export interface Experiment {
+  version: 1;
+  id: string;
+  /** ISO time the user approved. Only dispatches at/after this count toward this experiment. */
+  approvedAt: string;
+  /** ISO time after which nothing is dispatched or merged. */
+  expiresAt: string;
+  /** Total AI runs (start + fix + review) for the whole experiment, independent of the daily cap. */
+  maxDispatches: number;
+  /** The experiment ends (goal_reached) once all these tasks are completed. Empty → no goal stop. */
+  goalTasks: string[];
+}
+
+export type ExperimentState = 'active' | 'not_approved' | 'not_started' | 'expired' | 'exhausted' | 'goal_reached' | 'invalid';
+
+export interface ExperimentStatus {
+  id: string | null;
+  state: ExperimentState;
+  reason: string;
+  used: number;
+  max: number;
+  expiresAt: string | null;
 }

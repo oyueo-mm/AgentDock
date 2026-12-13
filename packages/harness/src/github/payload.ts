@@ -44,7 +44,13 @@ export function buildFirePayload(decision: Decision, queue: Queue, cfg: HarnessC
 }
 
 export function renderSummary(
-  result: { decision: Decision; statuses: { id: string; state: string; reason: string }[]; notices: string[]; dispatchesLast24h: number },
+  result: {
+    decision: Decision;
+    statuses: { id: string; state: string; reason: string }[];
+    notices: string[];
+    dispatchesLast24h: number;
+    experiment?: { id: string | null; state: string; reason: string; used: number; max: number };
+  },
   live: boolean,
 ): string {
   const d = result.decision;
@@ -63,6 +69,9 @@ export function renderSummary(
     `## Harness ${live ? 'LIVE' : 'Dry Run'}`,
     head,
     `최근 24시간 디스패치: ${result.dispatchesLast24h}`,
+    ...(result.experiment
+      ? [`실험: \`${result.experiment.id ?? '없음'}\` — **${result.experiment.state}** (${result.experiment.used}/${result.experiment.max}회) ${result.experiment.reason}`]
+      : []),
     '',
     '| 작업 | 상태 | 근거 |',
     '| --- | --- | --- |',
