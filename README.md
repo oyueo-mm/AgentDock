@@ -44,7 +44,7 @@ Claude Code 웹 세션의 **작업 완료**와 **승인·응답 요청**을 감�
 
 ## 업데이트 (설정 유지)
 
-**처음 설치·업데이트 (v0.10.0)**: 릴리스의 `agentdock-updater.zip`을 풀고 `setup.cmd`를 더블클릭하세요. Node 확인, 설치 또는 기존 폴더 연결, 경로 복사, 확장 페이지 열기, 자동 업데이트 등록까지 안내합니다. Chrome에서 폴더를 한 번 선택하는 것만 직접 하면 됩니다.
+**처음 설치·업데이트 (v0.10.1)**: 릴리스의 `agentdock-updater.zip`을 풀고 그 폴더에서 터미널을 열어 `node agentdock-update.mjs setup`을 실행하세요(Smart App Control이 `.cmd`를 막기 때문, Node가 없으면 `winget install -e --id OpenJS.NodeJS.LTS`). Node 확인, 설치 또는 기존 폴더 연결, 경로 복사, 확장 페이지 열기, 자동 업데이트 등록까지 안내합니다. Chrome에서 폴더를 한 번 선택하는 것만 직접 하면 됩니다.
 
 **업데이트 도구 (v0.9.0)**: `tools/updater` (릴리스의 `agentdock-updater.zip`)를 실행하면 `agentdock-update.cmd update` 한 줄로 업데이트됩니다. 순서는 최신 안정판 확인, SHA-256 검증, 백업, 교체입니다. 실패하면 자동으로 롤백하고, 권한이 바뀌면 확인을 받습니다. 실행 중인 AgentDock은 1분 안에(패널을 열면 바로) 스스로 다시 로드되고, 설정·대기열·기록은 유지됩니다. Node.js 18 이상과 개발자 모드가 필요합니다. 자세한 내용은 [tools/updater/README.md](tools/updater/README.md)에 있습니다.
 

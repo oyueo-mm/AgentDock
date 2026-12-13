@@ -323,7 +323,8 @@ await step('setup: fresh machine → installs to the default folder, copies the 
   assert.equal(JSON.parse(fs.readFileSync(path.join(ext2, 'manifest.json'), 'utf8')).name, 'AgentDock');
   assert.match(r.out, /\[test\] clip/);
   assert.match(r.out, /chrome:\/\/extensions/);
-  assert.match(r.out, /\[test\] schtasks .*AgentDock Update.*update --non-interactive/);
+  assert.match(r.out, /\[test\] schtasks .*AgentDock Update.*node[^"]*" "[^"]*agentdock-update\.mjs" update --non-interactive/);
+  assert.doesNotMatch(r.out, /\[test\] schtasks .*\.cmd/);
   assert.ok(fs.existsSync(path.join(home2, 'tool', 'agentdock-update.mjs')), 'tool copied to a stable place');
   // Running it again finds the install by itself, does not ask for a folder, and says it is up to date.
   const again = await run('no\n');

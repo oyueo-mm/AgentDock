@@ -2,18 +2,21 @@
 
 압축 해제한 폴더로 설치한 AgentDock을 한 줄로 안전하게 업데이트합니다. Node.js 18 이상이 필요하고, 추가 설치는 필요 없습니다.
 
-## 처음 한 번: `setup.cmd` 더블클릭
-1. Node.js가 없으면 winget으로 설치할지 묻습니다(설치 화면은 Windows가 직접 띄웁니다). winget이 없으면 nodejs.org를 엽니다.
+## 처음 한 번: 터미널에서 명령 1줄
+Windows 11의 Smart App Control은 인터넷에서 받은 `.cmd`(setup.cmd 포함)를 차단합니다. 보안 기능을 끄거나 파일 차단을 해제하지 말고, 서명된 Node로 실행하세요.
+0. Node.js가 없으면 터미널에서 `winget install -e --id OpenJS.NodeJS.LTS` (서명된 공식 설치 파일, 설치 후 터미널을 새로 엽니다).
+1. 압축 푼 `agentdock-updater` 폴더에서 빈 곳을 우클릭 → **터미널에서 열기** → `node agentdock-update.mjs setup`
+   (Smart App Control이 꺼진 PC에서는 `setup.cmd` 더블클릭도 같은 일을 합니다.)
 2. 이미 AgentDock을 쓰고 있으면 그 폴더 경로를 붙여넣고, 처음이면 Enter만 누르세요. 기존 폴더를 쓰면 설정·기록이 그대로입니다.
 3. 처음 설치라면 확장 폴더 경로가 **클립보드에 복사**되고 Chrome 확장 프로그램 페이지가 열립니다. Chrome은 프로그램이 확장을 대신 설치하는 것을 허용하지 않으므로 이 단계만 직접 합니다:
    **개발자 모드 켜기 → 압축해제된 확장 프로그램 로드 → 폴더 창 주소칸에 Ctrl+V → 폴더 선택**
 4. 매일 자동 업데이트 확인을 등록할지 묻습니다(권한이 바뀌는 업데이트는 자동 적용하지 않음).
 
-도구는 `%LOCALAPPDATA%\AgentDock\tool`에 복사되어, 내려받은 폴더를 지워도 됩니다. `setup.cmd`를 다시 실행하면 업데이트만 합니다.
+도구는 `%LOCALAPPDATA%\AgentDock\tool`에 복사되어, 내려받은 폴더를 지워도 됩니다. 같은 명령을 다시 실행하면 업데이트만 합니다. 예약 작업도 `.cmd`가 아니라 `node.exe`가 `agentdock-update.mjs`를 직접 실행합니다.
 
 ## 업데이트
 ```
-agentdock-update.cmd update
+node "%LOCALAPPDATA%\AgentDock\tool\agentdock-update.mjs" update
 ```
 1. GitHub Releases(공개, 토큰 없음)에서 최신 **안정 버전**(태그 `vX.Y.Z`)을 찾습니다.
 2. ZIP을 받아 **SHA-256**을 GitHub가 제공하는 digest와 릴리스의 `SHA256SUMS` 둘 다와 비교합니다. 하나라도 다르면 중단합니다.

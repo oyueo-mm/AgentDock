@@ -67,5 +67,7 @@
 - [ ] Windows에서 폴더 교체 중 '사용 중' 오류가 나는지(나면 도구가 자동으로 파일 단위 교체로 바꿉니다). 실패 메시지가 있으면 `%LOCALAPPDATA%\AgentDock\update.log` 마지막 줄만 공유.
 
 ## J. v0.10.0 (자동화로 못 하는 것만)
-- [ ] `setup.cmd` 더블클릭이 Windows에서 정상 동작하는지(한글 출력, Node 확인, 경로 클립보드 복사, Chrome 확장 페이지 열림). 사용자 이름이 한글이면 붙여넣은 경로가 깨지지 않는지, Edge만 있으면 edge://extensions가 열리는지. 이상하면 창에 보인 마지막 줄만 공유.
+- [x] **실패(2026-12-13)**: `setup.cmd` 더블클릭이 Smart App Control에 차단됨(인터넷에서 받은 배치 파일). 대응: docs/research/windows-distribution-sac.md
+- [ ] (v0.10.1) `.cmd` 없이 실행: 압축 푼 폴더에서 Shift+우클릭 → "터미널에서 열기" → `node agentdock-update.mjs setup` 이 SAC 차단 없이 진행되는지. 막히면 보안 기능은 끄지 말고 차단 화면 문구만 공유.
+- [ ] (참고, 원래 항목) `setup.cmd` 더블클릭이 Windows에서 정상 동작하는지(한글 출력, Node 확인, 경로 클립보드 복사, Chrome 확장 페이지 열림). 사용자 이름이 한글이면 붙여넣은 경로가 깨지지 않는지, Edge만 있으면 edge://extensions가 열리는지. 이상하면 창에 보인 마지막 줄만 공유.
 - [ ] (선택) 자동 업데이트 등록에 yes → 작업 스케줄러에 'AgentDock Update'가 보이는지.
