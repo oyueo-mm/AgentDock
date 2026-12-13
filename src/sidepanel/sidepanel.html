@@ -86,6 +86,32 @@
     </div>
   </details>
 
+  <details id="dataBox">
+    <summary>작업 공간 · 백업/복원</summary>
+    <p class="muted">작업 공간: 지금 열린 Claude 탭(프로젝트·스레드)을 묶어 저장하고 한 번에 다시 엽니다. 이미 열린 탭은 다시 열지 않습니다.</p>
+    <div class="row"><input id="wsName" placeholder="이름 (비우면 날짜)" maxlength="60" /><button id="wsSave">현재 Claude 탭 저장</button></div>
+    <p id="wsEmpty" class="muted">저장한 작업 공간이 없습니다.</p>
+    <ul id="wsList" class="history"></ul>
+    <p id="wsMsg" class="muted"></p>
+    <hr />
+    <p class="muted">백업: 설정, 지시문 대기열, 프로젝트 링크, 작업 공간을 파일로 저장합니다(내 PC에만 저장, 전송 없음). 알림 기록과 감지 상태는 넣지 않습니다.</p>
+    <div class="row">
+      <label><input type="checkbox" id="bkImages" /> SnapPrompt 이미지 포함</label>
+      <button id="bkExport">백업 파일 저장</button>
+    </div>
+    <div class="row"><label>복원할 파일 <input type="file" id="bkFile" accept=".json,application/json" /></label></div>
+    <div id="bkPreview" hidden>
+      <p id="bkSummary"></p>
+      <div class="row">
+        <button id="bkMerge" title="지금 있는 것은 두고 없는 것만 추가 (설정은 현재 값 유지)">합치기</button>
+        <button id="bkReplace" title="백업 내용으로 바꿈 (되돌리기 가능)">덮어쓰기</button>
+        <button id="bkCancel" class="ghost">취소</button>
+      </div>
+    </div>
+    <div class="row"><button id="bkUndo" class="ghost" hidden>마지막 복원 되돌리기</button></div>
+    <p id="bkMsg" class="muted"></p>
+  </details>
+
   <details>
     <summary>알림 · 소리</summary>
     <div class="grid">
@@ -125,7 +151,7 @@
     <button id="copyDiag">진단 정보 복사</button>
     <pre id="diag"></pre>
   </details>
-  <p class="version muted"><span id="version"></span> · <span id="updateStatus"></span> <button id="checkUpdate" class="ghost">업데이트 확인</button></p>
+  <p class="version muted"><span id="version"></span> · <span id="updateStatus"></span> <button id="checkUpdate" class="ghost">업데이트 확인</button> <button id="openAnalytics" class="ghost">생산성 분석</button></p>
 </main>
 <script src="sidepanel.js"></script>
 </body>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>AgentDock 생산성 분석</title>
+<link rel="stylesheet" href="analytics.css" />
+</head>
+<body class="viz-root">
+<main>
+  <header>
+    <h1>생산성 분석</h1>
+    <div class="filters" role="group" aria-label="기간">
+      <button data-range="7" aria-pressed="true">7일</button>
+      <button data-range="30" aria-pressed="false">30일</button>
+      <button data-range="90" aria-pressed="false">90일</button>
+    </div>
+  </header>
+  <p class="muted">이 PC의 AgentDock 알림 기록으로 계산합니다. 외부로 전송하지 않으며 최근 90일만 보관합니다.</p>
+  <section class="tiles" id="tiles"></section>
+  <section id="insights" class="insights"></section>
+  <section class="card">
+    <h2>날짜별 알림</h2>
+    <div class="legend"><span class="key s1"></span>완료 <span class="key s2"></span>응답·승인 요청</div>
+    <div id="daily" class="chart"></div>
+  </section>
+  <div class="two">
+    <section class="card">
+      <h2>응답까지 걸린 시간</h2>
+      <div id="buckets" class="chart"></div>
+    </section>
+    <section class="card">
+      <h2>시간대별 알림</h2>
+      <div id="hours" class="chart"></div>
+    </section>
+  </div>
+  <section class="card">
+    <h2>프로젝트별</h2>
+    <table id="projects"><thead><tr><th>프로젝트</th><th>알림</th><th>응답·승인 요청</th><th>평균 응답</th></tr></thead><tbody></tbody></table>
+  </section>
+  <details class="card">
+    <summary>표로 보기 (날짜별)</summary>
+    <table id="dailyTable"><thead><tr><th>날짜</th><th>완료</th><th>응답·승인 요청</th><th>오류·한도</th></tr></thead><tbody></tbody></table>
+  </details>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+</main>
+<script src="analytics.js"></script>
+</body>
+</html>

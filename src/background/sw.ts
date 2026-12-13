@@ -10,7 +10,9 @@ import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace'
 import { playSound } from './sound';
 import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
 import { checkLocalUpdate, confirmLocalUpdate, finishLocalUpdate } from './local-update';
-import { getSettings, withState, type PersistedState } from './storage';
+import { claudeUrl } from '../core/backup';
+import { recordAlert } from '../core/stats';
+import { getSettings, statLabel, withState, type PersistedState } from './storage';
 
 const HEARTBEAT_LOST_MS = 5 * 60_000;
 const MAX_RENOTIFY = 5;
@@ -57,6 +59,7 @@ function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecor
     label: target.label, read: false, renotifyCount: 0, reason, targetUrl: target.url,
   };
   s.alerts.push(alert);
+  recordAlert((s.stats ??= {}), state, statLabel(s, session.sessionKey), now);
   void showSystemAlert(alert, settings, false);
   return alert;
 }
@@ -324,6 +327,11 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:local-update-confirm':
       void confirmLocalUpdate(String((msg as PanelMessage & { version?: string }).version ?? '')).then((s) => reply(s));
       return true;
+    case 'panel:open-workspace': {
+      const m = msg as PanelMessage & { urls?: unknown; newWindow?: boolean };
+      void openWorkspace(Array.isArray(m.urls) ? m.urls : [], !!m.newWindow).then((r) => reply(r));
+      return true;
+    }
     case 'panel:open-link':
       void openLink(String((msg as PanelMessage & { url?: string }).url ?? '')).then((r) => reply(r));
       return true;
@@ -369,6 +377,29 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
 });
 
 // ---------- focusing the source session ----------
+
+/**
+ * Reopen a saved workspace: claude.ai pages only. A page already open in some tab is reused (never
+ * navigated away); the rest open as new tabs, or together in one new window.
+ */
+async function openWorkspace(raw: unknown[], newWindow: boolean): Promise<{ reused: number; opened: number }> {
+  const urls = [...new Set(raw.map(claudeUrl).filter((u): u is string => !!u))].slice(0, 50);
+  const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
+  const keyOf = (u: string) => sessionKeyFromUrl(u) ?? u;
+  const openKeys = new Map(tabs.filter((t) => t.url).map((t) => [keyOf(t.url!), t]));
+  const missing = urls.filter((u) => !openKeys.has(keyOf(u)));
+  const reused = urls.length - missing.length;
+  if (missing.length && newWindow) await chrome.windows.create({ url: missing, focused: true });
+  else for (const [i, u] of missing.entries()) await chrome.tabs.create({ url: u, active: i === 0 });
+  if (!missing.length && urls.length) {
+    const t = openKeys.get(keyOf(urls[0]!));
+    if (t?.id !== undefined) {
+      await chrome.tabs.update(t.id, { active: true });
+      if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+    }
+  }
+  return { reused, opened: missing.length };
+}
 
 async function focusSession(sessionKey: string, targetUrl?: string) {
   const { sess } = await withState(async (s) => {

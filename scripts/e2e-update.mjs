@@ -309,6 +309,43 @@ await step('concurrent runs are refused by the lock', async () => {
   fs.rmSync(path.join(HOME, 'update.lock'));
 });
 
+// ---------- 6. first-time setup (what setup.cmd runs after checking Node) ----------
+await step('setup: fresh machine → installs to the default folder, copies the path, opens the extensions page, schedules on yes', async () => {
+  const home2 = path.join(root, 'home2');
+  const run = (input) => new Promise((resolve) => {
+    const env = { ...process.env, AGENTDOCK_HOME: home2, AGENTDOCK_UPDATER_TEST: '1' };
+    const c = execFile(process.execPath, [TOOL, 'setup', '--api', `${base}/releases`], { env }, (err, stdout) => resolve({ code: err ? err.code ?? 1 : 0, out: stdout }));
+    c.stdin.end(input);
+  });
+  const r = await run('\nyes\n');
+  assert.equal(r.code, 0, r.out);
+  const ext2 = path.join(home2, 'extension');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(ext2, 'manifest.json'), 'utf8')).name, 'AgentDock');
+  assert.match(r.out, /\[test\] clip/);
+  assert.match(r.out, /chrome:\/\/extensions/);
+  assert.match(r.out, /\[test\] schtasks .*AgentDock Update.*update --non-interactive/);
+  assert.ok(fs.existsSync(path.join(home2, 'tool', 'agentdock-update.mjs')), 'tool copied to a stable place');
+  // Running it again finds the install by itself, does not ask for a folder, and says it is up to date.
+  const again = await run('no\n');
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /최신 버전/);
+  assert.doesNotMatch(again.out, /경로를 붙여넣고/);
+  assert.doesNotMatch(again.out, /\[test\] schtasks/);
+});
+await step('setup: an existing unpacked folder is adopted (data stays with the same folder)', async () => {
+  const home3 = path.join(root, 'home3');
+  const old = path.join(root, 'old-unzipped');
+  fs.cpSync(EXT, old, { recursive: true });
+  const env = { ...process.env, AGENTDOCK_HOME: home3, AGENTDOCK_UPDATER_TEST: '1' };
+  const r = await new Promise((resolve) => {
+    const c = execFile(process.execPath, [TOOL, 'setup', '--api', `${base}/releases`], { env }, (err, stdout) => resolve({ code: err ? err.code ?? 1 : 0, out: stdout }));
+    c.stdin.end(`${old}\nno\n`);
+  });
+  assert.ok([0, 3].includes(r.code), r.out);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home3, 'updater.json'), 'utf8')).extensionDir, old);
+  assert.ok(!fs.existsSync(path.join(home3, 'extension')), 'no second copy installed');
+});
+
 await ctx.close();
 server.close();
 console.log(results.join('\n'));

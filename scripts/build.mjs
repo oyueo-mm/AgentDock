@@ -14,6 +14,7 @@ await build({
     'content/claude-main': 'src/content/claude-main.ts',
     'content/claude-isolated': 'src/content/claude-isolated.ts',
     'sidepanel/sidepanel': 'src/sidepanel/sidepanel.ts',
+    'analytics/analytics': 'src/analytics/analytics.ts',
     offscreen: 'src/offscreen/offscreen.ts',
   },
   outdir: out,
@@ -22,5 +23,7 @@ await build({
 await cp('public', out, { recursive: true });
 await cp('src/sidepanel/sidepanel.html', `${out}/sidepanel/sidepanel.html`);
 await cp('src/sidepanel/sidepanel.css', `${out}/sidepanel/sidepanel.css`);
+await cp('src/analytics/analytics.html', `${out}/analytics/analytics.html`);
+await cp('src/analytics/analytics.css', `${out}/analytics/analytics.css`);
 await cp('src/offscreen/offscreen.html', `${out}/offscreen.html`);
 console.log('built dist/');
