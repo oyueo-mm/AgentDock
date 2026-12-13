@@ -21,9 +21,14 @@ const ALLOWED_FETCH_URL = 'https://api.github.com/repos/oyueo-mm/AgentDock/relea
 for (const f of files) {
   const src = await readFile(`dist/${f}`, 'utf8');
   if (/XMLHttpRequest|WebSocket\(|sendBeacon|EventSource\(/.test(src)) errors.push(`network API used in ${f}`);
-  const fetches = src.match(/\bfetch\(/g) ?? [];
-  if (fetches.length === 0) continue;
-  const okFetch = f === 'background/sw.js' && fetches.length === 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`) && /credentials:\s*"omit"/.test(src);
+  // User-approved (2026-12-13): reading the extension's own packaged files via its chrome-extension:// URL
+  // is local, not network. Used only in the service worker to notice a folder replaced by the local updater.
+  // Exactly one call, in exactly this form (a bare identifier argument, nothing else inside getURL()).
+  const local = f === 'background/sw.js' ? (src.match(/\bfetch\(chrome\.runtime\.getURL\([A-Za-z_$][\w$]*\), \{ cache: "no-store" \}\)/g) ?? []).length : 0;
+  if (local > 1) errors.push(`more than one local own-file fetch in ${f}`);
+  const fetches = (src.match(/\bfetch\(/g) ?? []).length - local;
+  if (fetches === 0) continue;
+  const okFetch = f === 'background/sw.js' && fetches === 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`) && /credentials:\s*"omit"/.test(src);
   if (!okFetch) errors.push(`fetch() not allowed in ${f} (only the release check in the service worker)`);
 }
 

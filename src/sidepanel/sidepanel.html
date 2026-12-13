@@ -19,8 +19,13 @@
 </div>
 <div id="updateBar" class="update" hidden>
   <strong id="updateTitle"></strong>
-  <div class="muted">ZIP을 받아 기존 폴더에 덮어쓰고 확장 페이지에서 새로고침(↻). 설정·기록은 유지됩니다.</div>
+  <div class="muted">업데이트 도구로 설치하면 검증·백업·교체 후 AgentDock이 스스로 다시 로드합니다: <code>agentdock-update update</code>. 설정·대기열·기록은 유지됩니다.</div>
   <a id="updateLink" target="_blank" rel="noopener noreferrer">릴리스 페이지 열기</a>
+</div>
+<div id="localUpdate" class="update" hidden>
+  <strong id="luTitle"></strong>
+  <div id="luBody" class="muted"></div>
+  <button id="luConfirm" hidden>변경 내용을 확인했고 적용</button>
 </div>
 <div class="palette">
   <input id="cmd" type="search" placeholder="명령·프로젝트 검색 (Ctrl+K)" autocomplete="off" />

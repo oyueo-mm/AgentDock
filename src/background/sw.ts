@@ -9,6 +9,7 @@ import { deliveryFor } from '../core/alert-policy';
 import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
 import { playSound } from './sound';
 import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
+import { checkLocalUpdate, confirmLocalUpdate, finishLocalUpdate } from './local-update';
 import { getSettings, withState, type PersistedState } from './storage';
 
 const HEARTBEAT_LOST_MS = 5 * 60_000;
@@ -317,6 +318,12 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:check-update':
       void runUpdateCheck(true).then((u) => reply(u));
       return true;
+    case 'panel:local-update':
+      void checkLocalUpdate().then((s) => reply(s));
+      return true;
+    case 'panel:local-update-confirm':
+      void confirmLocalUpdate(String((msg as PanelMessage & { version?: string }).version ?? '')).then((s) => reply(s));
+      return true;
     case 'panel:open-link':
       void openLink(String((msg as PanelMessage & { url?: string }).url ?? '')).then((r) => reply(r));
       return true;
@@ -415,7 +422,7 @@ async function findTabFor(sess: SessionRecord): Promise<chrome.tabs.Tab | undefi
 
 chrome.notifications.onClicked.addListener((id) => {
   void chrome.notifications.clear(id);
-  if (!id.startsWith('ad:') || id.startsWith('ad:test:') || id.startsWith('ad:update:')) return;
+  if (!id.startsWith('ad:') || id.startsWith('ad:test:') || id.startsWith('ad:update:') || id.startsWith('ad:localupdate:')) return;
   const key = id.slice(3, id.lastIndexOf(':'));
   void (async () => {
     const st = (await chrome.storage.local.get('state')).state as PersistedState | undefined;
@@ -491,9 +498,21 @@ async function onStartup() {
   });
 }
 chrome.runtime.onStartup.addListener(() => void onStartup());
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
   // Projects first seen shortly after install/update are a baseline, not new events (no replay).
   await chrome.storage.local.set({ installedAt: Date.now() });
+  if (details.reason === 'update') {
+    const done = await finishLocalUpdate();
+    if (done) {
+      await chrome.notifications.create(`ad:localupdate:${done.to}`, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+        title: `AgentDock ${done.to}로 업데이트했습니다`,
+        message: `${done.from}에서 업데이트. 설정·대기열·알림 기록은 그대로입니다.`,
+        priority: 0,
+      }).catch(() => {});
+    }
+  }
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   // Inject into already-open Claude Code tabs so the user doesn't need to reload them.
   const tabs = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
@@ -528,6 +547,9 @@ async function runUpdateCheck(manual: boolean): Promise<UpdateState> {
 }
 
 chrome.alarms.create('update-check', { periodInMinutes: CHECK_PERIOD_MINUTES, delayInMinutes: 1 });
+// Files replaced on disk by the local updater tool are picked up within a minute (own folder only, no network).
+chrome.alarms.create('local-update', { periodInMinutes: 1, delayInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'local-update') void checkLocalUpdate(); });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'update-check') void runUpdateCheck(false); });
 chrome.notifications.onClicked.addListener((id) => {
   if (!id.startsWith('ad:update:')) return;
