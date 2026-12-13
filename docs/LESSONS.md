@@ -14,3 +14,4 @@
 - 2026-12-12: 한 페이지에 여러 대화 영역(프로젝트 채팅+스레드)이 있을 수 있다. DOM 규칙은 대상 영역으로 범위를 좁히고, 범위를 못 찾으면 추측하지 말고 unknown.
 - SnapPrompt ACK: '성공'은 저장을 다시 읽어 확인한 뒤에만. 받을 수 없는 부분이 있으면 잘라서 성공 처리하지 말고 전체 거부해야 송신 측 표시가 정확하다.
 - 압축해제 확장의 chrome.runtime.reload()는 프로필의 개발자 모드가 꺼져 있으면 DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION으로 비활성화된다. 테스트 프로필엔 developer_mode=true를 넣어야 실사용과 같다.
+- SAC는 다운로드한 .cmd/.bat를 예외 없이 막는다. Windows 배포 도구는 스크립트 래퍼 대신 서명된 실행 파일(node.exe 등)이나 스토어 경로를 기본으로 설계한다.

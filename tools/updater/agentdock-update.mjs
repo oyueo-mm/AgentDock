@@ -454,14 +454,20 @@ async function cmdSetup() {
       `     ${extDir}`, ''].join('\n'));
   }
   // 4) Optional daily update (permission changes are never applied unattended).
-  const tool = path.join(TOOL_HOME, 'agentdock-update.cmd');
+  // Run the signed node.exe on the .mjs directly instead of a .cmd wrapper: Smart App Control blocks
+  // downloaded .cmd/.bat files (it does not block a signed interpreter reading a script it was given).
+  // Use node.exe's own path only when it is a stable install (Program Files); version managers
+  // (fnm/Volta/Scoop) give temporary or per-version paths, so fall back to `node` from PATH there.
+  const pf = [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)']].filter(Boolean).map((d) => path.resolve(d).toLowerCase() + path.sep);
+  const stableNode = pf.some((d) => path.resolve(process.execPath).toLowerCase().startsWith(d));
+  const tool = `${stableNode ? `"${process.execPath}"` : 'node'} "${path.join(TOOL_HOME, 'agentdock-update.mjs')}"`;
   if (process.platform === 'win32' || TEST) {
     if (await confirm('매일 오전 9시에 자동 업데이트를 확인할까요? (권한이 바뀌는 업데이트는 자동 적용하지 않음)')) {
-      const ok = osRun('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', '09:00', '/TN', 'AgentDock Update', '/TR', `"${tool}" update --non-interactive`]);
+      const ok = osRun('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', '09:00', '/TN', 'AgentDock Update', '/TR', `${tool} update --non-interactive`]);
       say(ok ? '예약 작업 "AgentDock Update"를 등록했습니다. 끄려면: schtasks /Delete /TN "AgentDock Update" /F' : '예약 작업 등록에 실패했습니다. 나중에 README의 명령으로 등록할 수 있습니다.');
     }
   }
-  say(`완료. 이후 업데이트: "${tool}" update`);
+  say(`완료. 이후 업데이트(PowerShell/터미널): & ${tool} update`);
   return EXIT.ok;
 }
 
