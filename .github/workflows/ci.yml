@@ -23,6 +23,9 @@ jobs:
       - name: E2E (synthetic page, no real claude.ai traffic)
         run: npm run test:e2e
         env: { CHROME_PATH: '${{ steps.chrome.outputs.path }}' }
+      - name: E2E local updater (real extension reload, mock GitHub, synthetic data)
+        run: npm run test:e2e:update
+        env: { CHROME_PATH: '${{ steps.chrome.outputs.path }}' }
       - run: npm run zip
       - uses: actions/upload-artifact@v4
         with:

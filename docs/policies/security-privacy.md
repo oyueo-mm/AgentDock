@@ -4,6 +4,8 @@
 - 로컬 저장(`chrome.storage.local`): 세션 URL·탭 제목(세션 이름)·상태·알림 기록(최대 200건, 스레드 이름과 알림 근거 포함. 근거는 규칙·신호 이름과 개수뿐이며 대화 본문은 없음)·프로젝트별 신호 세대(대기 스레드 수, 읽지 않음 여부). 사이드 패널에서 세션별 삭제 가능.
 - SnapPrompt 결과: 지시문은 대기열(`chrome.storage.local`), 이미지는 확장 전용 IndexedDB(`agentdock-snap`)에 대기열 항목과 함께 로컬 보관. 항목 삭제 시 이미지도 삭제, 남은 고아 이미지는 패널 열 때 정리. 처리한 메시지 id(최대 200건, 7일)만 중복 방지용으로 저장. 외부 전송 없음.
 - 세션 저장(`chrome.storage.session`, 브라우저 종료 시 삭제): 열린 프로젝트 페이지의 스레드 목록(이름·링크·그룹·읽지 않음 여부, 최대 200개). 응답 식별은 마지막 응답 제목의 해시와 개수만 메모리에서 비교하며 저장·전송하지 않음.
+- 확장 자기 폴더 읽기(2026-12-13 사용자 승인): 서비스 워커가 `chrome.runtime.getURL('manifest.json' | 'updater-status.json')`을 읽어 업데이트 도구가 교체한 파일을 알아챕니다. 네트워크 요청이 아니며, `check-permissions.mjs`가 이 형태만 예외로 허용합니다.
+- 업데이트 도구(tools/updater)는 사용자 PC에서 실행되며, GitHub 공개 릴리스만 토큰 없이 받습니다(github.com·githubusercontent.com 외 리디렉션 거부). 사용자 정보는 보내지 않고, Chrome 프로필·쿠키·로그인 정보에 접근하지 않으며, 받은 파일을 실행하지 않습니다.
 - 외부 요청은 **단 하나**(2026-12-12 사용자 승인): 이 저장소의 공개 릴리스 목록 조회 `GET https://api.github.com/repos/oyueo-mm/AgentDock/releases?per_page=10`. 6시간마다 + 수동 확인. 토큰·쿠키·리퍼러·요청 본문 없음, 사용자/프로젝트/대화/방문 기록 미전송. 자동 다운로드·실행 없음(사용자가 릴리스 페이지에서 직접 받음).
 - CI 권한 검사가 위 URL의 `fetch` 한 곳 외의 모든 네트워크 API(`fetch/XMLHttpRequest/WebSocket/sendBeacon/EventSource`)를 차단. 다른 외부 연동은 사용자 승인 후 옵트인으로만.
 - 진단 정보 복사 시 URL·세션 이름 제외.

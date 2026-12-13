@@ -1,0 +1,287 @@
+// End-to-end test of the local updater against a REAL Chrome with the extension loaded from a folder
+// (developer mode on, like a user's "Load unpacked" install). GitHub is replaced by a local mock
+// server; packages are built from dist/ with synthetic versions. Only synthetic data is used.
+import { chromium } from 'playwright-core';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { sha256, treeHash } from '../tools/updater/lib.mjs';
+import { makeZip } from '../tools/updater/zip-writer.mjs';
+
+const ID = 'nhpklcbloldfeobacdhhokdiokoolfce';
+const TOOL = path.resolve('tools/updater/agentdock-update.mjs');
+const executablePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
+const root = await mkdtemp(path.join(tmpdir(), 'ad-upd-'));
+const HOME = path.join(root, 'home');
+const EXT = path.join(root, 'AgentDock-ext');
+const fixture = await readFile('tests/fixtures/claude-code-fake.html', 'utf8');
+
+// ---------- packages ----------
+function listDir(dir, base = dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? listDir(p, base) : [{ path: path.relative(base, p).split(path.sep).join('/'), data: fs.readFileSync(p) }];
+  });
+}
+const distFiles = listDir(path.resolve('dist'));
+function pkg(version, edit = (m) => m) {
+  return distFiles.map((f) => {
+    if (f.path !== 'manifest.json') return f;
+    const m = edit({ ...JSON.parse(f.data.toString('utf8')), version });
+    return { path: f.path, data: Buffer.from(JSON.stringify(m, null, 2)) };
+  });
+}
+const zipOf = (files) => Buffer.from(makeZip(files.map((f) => ({ name: f.path, data: f.data }))));
+
+// ---------- mock GitHub ----------
+let releases = [];
+const blobs = new Map();
+function publish(version, files, { badSum = false, raw } = {}) {
+  const name = `agentdock-${version}.zip`;
+  const zip = raw ?? zipOf(files);
+  blobs.set(name, zip);
+  const sum = badSum ? sha256(Buffer.from('other')) : sha256(zip);
+  blobs.set(`SHA256SUMS-${version}`, Buffer.from(`${sum}  ${name}\n`));
+  releases = [{
+    tag_name: `v${version}`, draft: false, prerelease: true, html_url: `${base}/r/${version}`,
+    assets: [
+      { name, browser_download_url: `${base}/dl/${name}`, digest: badSum ? undefined : `sha256:${sha256(zip)}` },
+      { name: 'SHA256SUMS', browser_download_url: `${base}/dl/SHA256SUMS-${version}` },
+    ],
+  }, ...releases];
+}
+const server = http.createServer((req, res) => {
+  if (req.url === '/releases') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(releases)); }
+  const b = blobs.get(decodeURIComponent(req.url.replace('/dl/', '')));
+  if (!b) { res.statusCode = 404; return res.end(); }
+  res.end(b);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+function tool(args, { input, fail } = {}) {
+  return new Promise((resolve) => {
+    const env = { ...process.env, AGENTDOCK_HOME: HOME, AGENTDOCK_UPDATER_TEST: '1', AGENTDOCK_UPDATER_TEST_FAIL: fail ?? '' };
+    const child = execFile(process.execPath, [TOOL, ...args, '--dir', EXT, '--api', `${base}/releases`], { env }, (err, stdout, stderr) =>
+      resolve({ code: err ? err.code ?? 1 : 0, out: `${stdout}${stderr}` }));
+    child.stdin.end(input ?? '');
+  });
+}
+const extTree = () => treeHash(listDir(EXT).filter((f) => f.path !== 'updater-status.json'));
+const diskVersion = () => JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8')).version;
+
+const results = [];
+async function step(name, fn) {
+  const t0 = Date.now();
+  try { await fn(); results.push(`ok   ${name} (${Date.now() - t0}ms)`); }
+  catch (e) { results.push(`FAIL ${name}: ${e.message}`); }
+}
+async function waitFor(desc, fn, ms = 15000) {
+  const t0 = Date.now();
+  for (;;) {
+    let v;
+    try { v = await fn(); } catch { v = false; }
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timeout: ${desc}`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
+// ---------- 1. first install ----------
+publish('50.0.0', pkg('50.0.0'));
+await step('install: downloads, verifies and writes the extension folder', async () => {
+  const r = await tool(['install']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(diskVersion(), '50.0.0');
+  assert.match(r.out, /SHA-256/);
+});
+
+// Chrome profile with developer mode on (as for any "Load unpacked" user).
+const profile = path.join(root, 'profile');
+fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
+fs.writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
+const ctx = await chromium.launchPersistentContext(profile, {
+  executablePath, headless: true,
+  args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-sandbox'],
+});
+await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: fixture }));
+await ctx.route('https://api.github.com/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+const panelUrl = `chrome-extension://${ID}/sidepanel/sidepanel.html`;
+/** A fresh extension page (survives reloads, unlike a held ServiceWorker handle). */
+async function ext(fn, arg) {
+  const p = await ctx.newPage();
+  try { await p.goto(panelUrl); return await p.evaluate(fn, arg); } finally { await p.close().catch(() => {}); }
+}
+const runningVersion = () => ext(() => chrome.runtime.getManifest().version);
+/** Ask the extension to look at its folder now (the alarm does the same every minute). */
+const nudge = () => ext(() => chrome.runtime.sendMessage({ type: 'panel:local-update' }).catch(() => null)).catch(() => null);
+
+await step('extension runs the installed version', async () => assert.equal(await waitFor('running', runningVersion), '50.0.0'));
+
+// Synthetic user data that must survive every update.
+const SEED = { settings: { minWorkingMsForCompletion: 1234, skipWhenViewing: false }, queue: [{ id: 'qseed', targetKey: 'claude-code-web:/code/project/chan_FAKE', text: '합성 지시문', createdAt: 1, updatedAt: 1, images: 1 }], links: { 'claude-code-web:/code/project/chan_FAKE': { github: 'https://github.com/example/fake', custom: [] } } };
+await ext((seed) => chrome.storage.local.set(seed), SEED);
+await ext(() => new Promise((res) => {
+  const r = indexedDB.open('agentdock-snap', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('images');
+  r.onsuccess = () => { const t = r.result.transaction('images', 'readwrite'); t.objectStore('images').put({ blobs: [new Blob(['png'], { type: 'image/png' })], at: Date.now() }, 'qseed'); t.oncomplete = () => { r.result.close(); res(); }; };
+}));
+const tab = await ctx.newPage();
+await tab.goto('https://claude.ai/code/session_upd1');
+const dataKept = async () => {
+  const d = await ext(() => chrome.storage.local.get(['settings', 'queue', 'links']));
+  assert.equal(d.settings.minWorkingMsForCompletion, 1234, 'settings kept');
+  assert.equal(d.queue[0]?.text, '합성 지시문', 'queue kept');
+  assert.equal(d.links['claude-code-web:/code/project/chan_FAKE'].github, 'https://github.com/example/fake', 'links kept');
+  const imgs = await ext(() => new Promise((res) => {
+    const r = indexedDB.open('agentdock-snap');
+    r.onsuccess = () => { const g = r.result.transaction('images').objectStore('images').get('qseed'); g.onsuccess = () => { res(g.result?.blobs?.length ?? 0); r.result.close(); }; };
+  }));
+  assert.equal(imgs, 1, 'SnapPrompt image kept');
+};
+const sessionSeen = async () => (await ext(() => chrome.storage.local.get('state'))).state?.sessions?.['claude-code-web:session_upd1'];
+
+// ---------- 2. normal update ----------
+publish('50.1.0', pkg('50.1.0'));
+await step('update: verify → backup → swap; extension reloads itself; data and open tab kept', async () => {
+  const r = await tool(['update']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(diskVersion(), '50.1.0');
+  assert.equal(fs.readdirSync(path.join(HOME, 'backups')).filter((d) => d.startsWith('50.0.0-')).length, 1, 'backup made');
+  await nudge();
+  await waitFor('reloaded to 50.1.0', async () => (await runningVersion()) === '50.1.0');
+  await dataKept();
+  const lu = (await ext(() => chrome.storage.local.get('localUpdate'))).localUpdate;
+  assert.deepEqual([lu.last?.from, lu.last?.to], ['50.0.0', '50.1.0']);
+  // The already-open Claude tab is re-attached (content scripts re-injected on update).
+  await tab.evaluate(() => window.fake.working(true));
+  await waitFor('tab reports after update', async () => (await sessionSeen())?.state === 'working');
+});
+await step('up to date: no change', async () => {
+  const before = extTree();
+  const r = await tool(['update']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /최신 버전/);
+  assert.equal(extTree(), before);
+});
+
+// ---------- 3. integrity / package failures leave everything untouched ----------
+await step('tampered download (checksum mismatch) is refused, folder unchanged', async () => {
+  const before = extTree();
+  publish('50.2.0', pkg('50.2.0'), { badSum: true });
+  const r = await tool(['update']);
+  assert.equal(r.code, 4, r.out);
+  assert.match(r.out, /무결성 검증 실패/);
+  assert.equal(extTree(), before);
+  const st = JSON.parse(fs.readFileSync(path.join(EXT, 'updater-status.json'), 'utf8'));
+  assert.equal(st.result, 'failed');
+});
+await step('zip with a path escaping the folder is refused', async () => {
+  const before = extTree();
+  publish('50.2.1', null, { raw: Buffer.from(makeZip([...pkg('50.2.1').map((f) => ({ name: f.path, data: f.data })), { name: '../escape.js', data: Buffer.from('x') }])) });
+  const r = await tool(['update']);
+  assert.equal(r.code, 4, r.out);
+  assert.equal(extTree(), before);
+  assert.ok(!fs.existsSync(path.join(root, 'escape.js')));
+});
+await step('package with another extension key is refused (data would be lost)', async () => {
+  const before = extTree();
+  publish('50.2.2', pkg('50.2.2', (m) => ({ ...m, key: 'AAAA' + m.key.slice(4) })));
+  const r = await tool(['update']);
+  assert.equal(r.code, 4, r.out);
+  assert.match(r.out, /key/);
+  assert.equal(extTree(), before);
+});
+await step('failure during the swap rolls back to the exact previous files', async () => {
+  const before = extTree();
+  publish('50.2.3', pkg('50.2.3'));
+  for (const point of ['swap', 'verify']) {
+    const r = await tool(['update'], { fail: point });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /롤백/);
+    assert.equal(extTree(), before, `rolled back after ${point}`);
+  }
+  assert.equal(await runningVersion(), '50.1.0', 'extension untouched');
+});
+
+// ---------- 4. permission / security changes need the user ----------
+const wider = (v) => pkg(v, (m) => ({ ...m, permissions: [...m.permissions, 'tabs'] }));
+await step('permission change: scheduled run holds it; panel tells the user', async () => {
+  const before = extTree();
+  publish('50.3.0', wider('50.3.0'));
+  const r = await tool(['update', '--non-interactive']);
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /permissions: 추가 tabs/);
+  assert.equal(extTree(), before);
+  const p = await ctx.newPage();
+  await p.goto(panelUrl);
+  // The panel first renders the stored state, then the fresh folder check; wait for the latter.
+  await p.waitForFunction(() => /권한 변경 확인 필요/.test(document.getElementById('luTitle')?.textContent ?? ''), null, { timeout: 10_000 });
+  assert.equal(await p.isHidden('#localUpdate'), false);
+  await p.close();
+});
+await step('permission change: answering no keeps the old version', async () => {
+  const before = extTree();
+  const r = await tool(['update'], { input: 'no\n' });
+  assert.equal(r.code, 3, r.out);
+  assert.equal(extTree(), before);
+});
+await step('permission change: user says yes → installed and applied', async () => {
+  const r = await tool(['update'], { input: 'yes\n' });
+  assert.equal(r.code, 0, r.out);
+  await nudge();
+  await waitFor('reloaded to 50.3.0', async () => (await runningVersion()) === '50.3.0');
+  await dataKept();
+});
+await step('files replaced by hand with wider permissions: extension holds until confirmed in the panel', async () => {
+  const files = pkg('50.4.0', (m) => ({ ...m, permissions: [...m.permissions, 'tabs'], host_permissions: [...m.host_permissions, 'https://example.com/*'] }));
+  for (const f of files) fs.writeFileSync(path.join(EXT, ...f.path.split('/')), f.data);
+  await nudge();
+  const p = await ctx.newPage();
+  await p.goto(panelUrl);
+  await p.waitForSelector('#luConfirm:not([hidden])');
+  await p.waitForFunction(() => /example\.com/.test(document.getElementById('luBody')?.textContent ?? ''), null, { timeout: 10_000 });
+  assert.equal(await runningVersion(), '50.3.0', 'not applied without consent');
+  await p.click('#luConfirm').catch(() => {}); // the page closes when the extension reloads
+  await waitFor('reloaded to 50.4.0', async () => (await runningVersion()) === '50.4.0');
+  await dataKept();
+});
+await step('files with a different key are never applied', async () => {
+  const saved = fs.readFileSync(path.join(EXT, 'manifest.json'));
+  const m = JSON.parse(saved.toString('utf8'));
+  fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify({ ...m, version: '50.9.0', key: 'AAAA' + m.key.slice(4) }));
+  await nudge();
+  const lu = (await ext(() => chrome.storage.local.get('localUpdate'))).localUpdate;
+  assert.equal(lu.pending?.reason, 'different-key');
+  assert.equal(await runningVersion(), '50.4.0');
+  fs.writeFileSync(path.join(EXT, 'manifest.json'), saved);
+  await nudge();
+});
+
+// ---------- 5. rollback ----------
+await step('rollback restores the last backup; extension follows; data kept', async () => {
+  const r = await tool(['rollback']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(diskVersion(), '50.1.0');
+  await nudge();
+  await waitFor('rolled back to 50.1.0', async () => (await runningVersion()) === '50.1.0');
+  await dataKept();
+});
+await step('concurrent runs are refused by the lock', async () => {
+  fs.writeFileSync(path.join(HOME, 'update.lock'), JSON.stringify({ pid: 1, at: Date.now() }));
+  const r = await tool(['update']);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /진행 중/);
+  fs.rmSync(path.join(HOME, 'update.lock'));
+});
+
+await ctx.close();
+server.close();
+console.log(results.join('\n'));
+const failed = results.filter((l) => l.startsWith('FAIL')).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);

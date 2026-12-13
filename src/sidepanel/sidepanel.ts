@@ -187,6 +187,7 @@ async function load() {
   renderHistory(r.state);
   renderPause();
   renderUpdate((await chrome.storage.local.get('update')).update as UpdateView | undefined);
+  renderLocalUpdate((await chrome.storage.local.get('localUpdate')).localUpdate as LocalUpdateView | undefined);
   const usage = r.state.usage;
   $('usage').hidden = !usage;
   if (usage) $('usage').textContent = `${usage.label} (${ago(usage.at)} 확인)`;
@@ -227,11 +228,65 @@ function renderUpdate(u: UpdateView | undefined) {
   }
 }
 
+interface LocalUpdateView {
+  pending: { from: string; to: string; reason: 'permissions' | 'different-key' | 'too-many-attempts'; changes?: Array<{ field: string; added: string[]; removed: string[] }> } | null;
+  last: { from: string; to: string; at: number } | null;
+  tool: { result?: string; installed?: string | null; latest?: string | null; message?: string; at?: number; diff?: Array<{ field: string; added: string[]; removed: string[] }> } | null;
+}
+
+const LU_REASON: Record<string, string> = {
+  permissions: '새 버전이 권한·보안 정책을 넓힙니다. 확인 전에는 적용하지 않습니다.',
+  'different-key': '폴더의 새 파일이 다른 확장 ID(key)입니다. 데이터가 유지되지 않으므로 적용하지 않습니다. 업데이트 도구로 다시 설치하세요.',
+  'too-many-attempts': '다시 로드를 여러 번 시도했지만 적용되지 않았습니다. 확장 프로그램 페이지에서 새로고침(↻)을 눌러 주세요.',
+};
+
+function changesText(c: Array<{ field: string; added: string[]; removed: string[] }> | undefined) {
+  return (c ?? []).map((x) => `${x.field}: ${x.added.length ? `+${x.added.join(', ')}` : ''}${x.removed.length ? ` −${x.removed.join(', ')}` : ''}`).join(' · ');
+}
+
+function renderLocalUpdate(s: LocalUpdateView | undefined) {
+  const box = $('localUpdate');
+  const confirmBtn = $('luConfirm') as HTMLButtonElement;
+  confirmBtn.hidden = true;
+  if (s?.pending) {
+    box.hidden = false;
+    $('luTitle').textContent = `로컬 업데이트 보류: ${s.pending.from} → ${s.pending.to}`;
+    $('luBody').textContent = `${LU_REASON[s.pending.reason] ?? ''} ${changesText(s.pending.changes)}`.trim();
+    if (s.pending.reason === 'permissions') {
+      confirmBtn.hidden = false;
+      const to = s.pending.to;
+      confirmBtn.onclick = () => void send({ type: 'panel:local-update-confirm', version: to });
+    }
+    return;
+  }
+  if (s?.tool?.result === 'needs-confirmation') {
+    box.hidden = false;
+    $('luTitle').textContent = `업데이트 ${s.tool.latest ?? ''} 대기: 권한 변경 확인 필요`;
+    $('luBody').textContent = `${changesText(s.tool.diff)} — 내용을 확인한 뒤 업데이트 도구에서 직접 'update'를 실행하세요.`;
+    return;
+  }
+  if (s?.tool?.result === 'failed') {
+    box.hidden = false;
+    $('luTitle').textContent = '업데이트 도구: 실패 (이전 버전 유지)';
+    $('luBody').textContent = s.tool.message ?? '';
+    return;
+  }
+  if (s?.last && Date.now() - s.last.at < 24 * 3600_000) {
+    box.hidden = false;
+    $('luTitle').textContent = `업데이트됨: ${s.last.from} → ${s.last.to}`;
+    $('luBody').textContent = `${ago(s.last.at)}. 설정·대기열·기록은 그대로입니다.`;
+    return;
+  }
+  box.hidden = true;
+}
+
 let renderedSettings = false;
 async function init() {
   await initIdeaDockUi();
   initSnapPromptUi();
   await load();
+  // Opening the panel also checks the extension folder for files replaced by the updater tool.
+  void send({ type: 'panel:local-update' }).catch(() => {});
   if (!renderedSettings) { renderSettings(); renderedSettings = true; }
   document.querySelectorAll('input').forEach((el) => el.addEventListener('change', () => void saveSettings()));
   document.querySelectorAll<HTMLButtonElement>('[data-sound]').forEach((b) => (b.onclick = () => void send({ type: 'panel:test-sound', kind: b.dataset.sound })));
