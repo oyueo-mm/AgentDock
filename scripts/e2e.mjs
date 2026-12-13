@@ -553,6 +553,112 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await cleanup.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('agentdock-snap'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
   await cleanup.close();
 });
+await step('workspace: save open Claude tabs, reopen only the missing ones', async () => {
+  const extra = await ctx.newPage();
+  await extra.goto('https://claude.ai/code/session_ws_extra');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
+  await panel.fill('#wsName', '테스트 공간');
+  await panel.click('#wsSave');
+  await panel.waitForFunction(() => /탭 \d+개를 저장/.test(document.getElementById('wsMsg').textContent));
+  const [ws] = (await sw.evaluate(() => chrome.storage.local.get('workspaces'))).workspaces;
+  assert.equal(ws.name, '테스트 공간');
+  assert.ok(ws.urls.includes('https://claude.ai/code/session_e2e1') && ws.urls.includes('https://claude.ai/code/session_ws_extra'));
+  assert.ok(ws.urls.every((u) => u.startsWith('https://claude.ai/')));
+  await extra.close();
+  const reopened = ctx.waitForEvent('page', { timeout: 8000 });
+  await panel.locator('#wsList li', { hasText: '테스트 공간' }).locator('button', { hasText: '열기' }).click();
+  const np = await reopened;
+  await panel.waitForFunction(() => /1개 열고, 이미 열린 \d+개는 그대로/.test(document.getElementById('wsMsg').textContent));
+  await np.waitForLoadState().catch(() => {});
+  assert.equal(np.url(), 'https://claude.ai/code/session_ws_extra');
+  assert.equal(page.url(), 'https://claude.ai/code/session_e2e1', 'already-open tab not navigated');
+  await np.close(); await panel.close();
+  await sw.evaluate(() => chrome.storage.local.remove('workspaces'));
+});
+await step('backup: file has settings/queue/links/workspace (+images), no history; restore merge, replace, undo', async () => {
+  const host = new URL(sw.url()).host;
+  const PKB = 'claude-code-web:/code/project/chan_BACKUP';
+  await sw.evaluate((pk) => chrome.storage.local.set({
+    queue: [{ id: 'qbk1', targetKey: pk, text: '백업 지시문', createdAt: 1, updatedAt: 1, images: 1 }],
+    links: { [pk]: { github: 'https://github.com/example/b', custom: [] } },
+    workspaces: [{ id: 'wbk1', name: '백업 공간', createdAt: 1, urls: ['https://claude.ai/code/session_e2e1'] }],
+  }), PKB);
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${host}/sidepanel/sidepanel.html`);
+  await panel.evaluate(() => new Promise((res) => {
+    const r = indexedDB.open('agentdock-snap', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('images');
+    r.onsuccess = () => { const t = r.result.transaction('images', 'readwrite'); t.objectStore('images').put({ blobs: [new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })], at: Date.now() }, 'qbk1'); t.oncomplete = () => { r.result.close(); res(); }; };
+  }));
+  await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
+  await panel.check('#bkImages');
+  const dl = panel.waitForEvent('download');
+  await panel.click('#bkExport');
+  const download = await dl;
+  assert.match(download.suggestedFilename(), /^agentdock-backup-\d{8}-\d{4}\.json$/);
+  const file = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal(file.format, 'agentdock-backup');
+  assert.equal(file.queue[0].text, '백업 지시문');
+  assert.equal(file.images.qbk1.length, 1);
+  assert.equal(file.workspaces[0].name, '백업 공간');
+  for (const k of ['state', 'alerts', 'projectSignals', 'feedbackLog', 'sessions']) assert.ok(!(k in file), `no ${k} in backup`);
+  // Lose everything, then merge the file back.
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [], links: {}, workspaces: [] }));
+  await panel.evaluate(() => new Promise((res) => { const r = indexedDB.open('agentdock-snap'); r.onsuccess = () => { const t = r.result.transaction('images', 'readwrite'); t.objectStore('images').delete('qbk1'); t.oncomplete = () => { r.result.close(); res(); }; }; }));
+  await panel.setInputFiles('#bkFile', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) });
+  await panel.waitForSelector('#bkPreview:not([hidden])');
+  assert.match(await panel.textContent('#bkSummary'), /대기열 1개 \(이미지 1장\)/);
+  await Promise.all([panel.waitForEvent('load'), panel.click('#bkMerge')]);
+  await panel.waitForFunction(() => /합쳤습니다/.test(document.getElementById('bkMsg').textContent));
+  let st = await sw.evaluate(() => chrome.storage.local.get(['queue', 'links', 'workspaces']));
+  assert.equal(st.queue[0].text, '백업 지시문');
+  assert.equal(st.links['claude-code-web:/code/project/chan_BACKUP'].github, 'https://github.com/example/b');
+  assert.equal(st.workspaces[0].name, '백업 공간');
+  const imgs = await panel.evaluate(() => new Promise((res) => { const r = indexedDB.open('agentdock-snap'); r.onsuccess = () => { const g = r.result.transaction('images').objectStore('images').get('qbk1'); g.onsuccess = () => { res(g.result?.blobs?.length ?? 0); r.result.close(); }; }; }));
+  assert.equal(imgs, 1, 'image restored');
+  // Replace with an edited backup, then undo.
+  const edited = { ...file, queue: [{ ...file.queue[0], id: 'qbk2', text: '바뀐 지시문', images: undefined }], images: {} };
+  await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
+  await panel.setInputFiles('#bkFile', { name: 'e.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(edited)) });
+  await panel.waitForSelector('#bkPreview:not([hidden])');
+  await Promise.all([panel.waitForEvent('load'), panel.click('#bkReplace')]);
+  st = await sw.evaluate(() => chrome.storage.local.get('queue'));
+  assert.deepEqual(st.queue.map((x) => x.text), ['바뀐 지시문']);
+  await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
+  await panel.waitForSelector('#bkUndo:not([hidden])');
+  await Promise.all([panel.waitForEvent('load'), panel.click('#bkUndo')]);
+  st = await sw.evaluate(() => chrome.storage.local.get('queue'));
+  assert.deepEqual(st.queue.map((x) => x.text), ['백업 지시문']);
+  // A broken file is refused with a reason.
+  await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
+  await panel.setInputFiles('#bkFile', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"format":"other"}') });
+  await panel.waitForFunction(() => /복원할 수 없습니다/.test(document.getElementById('bkMsg').textContent));
+  await panel.close();
+  await sw.evaluate(() => chrome.storage.local.set({ queue: [], links: {}, workspaces: [] }));
+});
+await step('analytics: real alerts are counted (incl. response time) and shown; no network', async () => {
+  const st = await sw.evaluate(() => chrome.storage.local.get(['state', 'stats']));
+  assert.ok(!('stats' in st.state), 'stats are kept outside the frequently written state');
+  const days = Object.values(st.stats ?? {});
+  const sum = (f) => days.reduce((n, d) => n + f(d), 0);
+  assert.ok(sum((d) => d.counts.completed) >= 1, 'completions counted');
+  assert.ok(sum((d) => d.counts.needs_approval + d.counts.needs_input) >= 1, 'attention requests counted');
+  assert.ok(sum((d) => d.responseCount) >= 1, 'a resolved approval/input produced a response time');
+  const ap = await ctx.newPage();
+  const requests = [];
+  ap.on('request', (r) => { if (!r.url().startsWith('chrome-extension://')) requests.push(r.url()); });
+  await ap.goto(`chrome-extension://${new URL(sw.url()).host}/analytics/analytics.html`);
+  await ap.waitForSelector('#tiles .tile');
+  const completedTile = await ap.locator('#tiles .tile').first().locator('.v').textContent();
+  assert.equal(Number(completedTile), sum((d) => d.counts.completed));
+  assert.ok(await ap.locator('#daily svg path.s1').count() >= 1, 'daily bars drawn');
+  await ap.click('[data-range="30"]');
+  assert.equal(await ap.locator('#dailyTable tbody tr').count(), 30);
+  assert.deepEqual(requests, [], 'analytics page makes no requests');
+  await ap.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

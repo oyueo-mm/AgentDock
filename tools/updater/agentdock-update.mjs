@@ -6,7 +6,9 @@
 // the download (GitHub digest + SHA256SUMS), backs up the installed copy, swaps the files and rolls
 // back on any failure. The running extension notices the new files and reloads itself; chrome.storage
 // (settings, queue, history) is kept because the folder and the manifest key stay the same.
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,7 +41,10 @@ const ALLOWED_ORIGINS = TEST && opt('api') ? [new URL(opt('api')).origin] : DOWN
 
 fs.mkdirSync(HOME, { recursive: true });
 const state = readJson(STATE) ?? {};
-const extDir = path.resolve(opt('dir') ?? state.extensionDir ?? path.join(HOME, 'extension'));
+let extDir = path.resolve(opt('dir') ?? state.extensionDir ?? path.join(HOME, 'extension'));
+const DEFAULT_EXT = path.join(HOME, 'extension');
+const TOOL_HOME = path.join(HOME, 'tool');
+const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
 function log(msg) { fs.appendFileSync(LOG, `${new Date().toISOString()} ${msg}\n`); }
@@ -136,11 +141,26 @@ async function latest() {
 
 // ---------- confirm ----------
 
+// One shared line reader: several questions in a run must not lose piped/typed lines.
+let rl = null;
+const pending = [];
+const lines = [];
+let stdinClosed = false;
+function ask(question) {
+  if (!rl) {
+    rl = createInterface({ input: process.stdin });
+    rl.on('line', (l) => (pending.length ? pending.shift()(l) : lines.push(l)));
+    rl.on('close', () => { stdinClosed = true; while (pending.length) pending.shift()(''); });
+  }
+  process.stdout.write(`${question} `);
+  if (lines.length) return Promise.resolve(lines.shift());
+  if (stdinClosed) return Promise.resolve('');
+  return new Promise((r) => pending.push(r));
+}
+
 async function confirm(question) {
   if (flag('non-interactive')) return false;
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise((r) => { rl.question(`${question} [yes/no] `, r); rl.on('close', () => r('')); });
-  rl.close();
+  const answer = await ask(`${question} [yes/no]`);
   return /^(y|yes|예|네)$/i.test(String(answer).trim());
 }
 
@@ -358,17 +378,104 @@ async function cmdRollback() {
   return EXIT.ok;
 }
 
-const COMMANDS = { status: cmdStatus, check: cmdCheck, update: () => cmdUpdate(), install: () => cmdUpdate({ install: true }), rollback: cmdRollback };
+// ---------- setup (first run on Windows: one double-click) ----------
+
+/** Runs an OS command; in tests it is only recorded. */
+function osRun(cmdName, args, input) {
+  if (TEST) { say(`[test] ${cmdName} ${args.join(' ')}`); return true; }
+  // A browser is started detached so setup can finish while it stays open.
+  if (/\.exe$/i.test(cmdName) && !input) {
+    try { const c = spawn(cmdName, args, { detached: true, stdio: 'ignore' }); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
+  }
+  const r = spawnSync(cmdName, args, { input, stdio: input ? ['pipe', 'ignore', 'ignore'] : 'ignore', windowsHide: true });
+  return r.status === 0;
+}
+
+function copyTool() {
+  if (path.resolve(SELF_DIR) === path.resolve(TOOL_HOME)) return;
+  fs.mkdirSync(TOOL_HOME, { recursive: true });
+  for (const f of ['agentdock-update.mjs', 'lib.mjs', 'agentdock-update.cmd', 'setup.cmd', 'README.md']) {
+    const src = path.join(SELF_DIR, f);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(TOOL_HOME, f));
+  }
+}
+
+/** Installed Chrome (preferred) or Edge on Windows, and its extensions page. */
+function findBrowser() {
+  if (process.platform !== 'win32') return null;
+  const env = process.env;
+  const chrome = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean).map((b) => path.join(b, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  const edge = [env['PROGRAMFILES(X86)'], env.PROGRAMFILES].filter(Boolean).map((b) => path.join(b, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+  const c = chrome.find((p) => fs.existsSync(p));
+  if (c) return { exe: c, page: 'chrome://extensions' };
+  const e = edge.find((p) => fs.existsSync(p));
+  return e ? { exe: e, page: 'edge://extensions' } : null;
+}
+
+const isAgentDock = (dir) => readJson(path.join(dir, 'manifest.json'))?.name === 'AgentDock';
+
+async function cmdSetup() {
+  say('AgentDock 설정을 시작합니다. (언제든 Ctrl+C로 중단)');
+  copyTool();
+  // 1) Which folder: remembered one → default one → ask once.
+  let fresh = false;
+  if (opt('dir')) extDir = path.resolve(opt('dir'));
+  else if (state.extensionDir && isAgentDock(state.extensionDir)) extDir = state.extensionDir;
+  else if (isAgentDock(DEFAULT_EXT)) extDir = DEFAULT_EXT;
+  else if (flag('non-interactive')) { extDir = DEFAULT_EXT; fresh = true; }
+  else {
+    const p = (await ask('이미 AgentDock을 압축 해제해 쓰고 있다면 그 폴더 경로를 붙여넣고 Enter, 처음이면 그냥 Enter:')).trim().replace(/^"|"$/g, '');
+    if (p && isAgentDock(p)) extDir = path.resolve(p);
+    else {
+      if (p) say('그 폴더에서 AgentDock을 찾지 못해 새로 설치합니다.');
+      extDir = DEFAULT_EXT;
+      fresh = true;
+    }
+  }
+  // Remember an adopted folder right away, even if the update below is held for a confirmation.
+  if (!fresh) { state.extensionDir = extDir; fs.writeFileSync(STATE, JSON.stringify(state, null, 2)); }
+  // 2) Install or update (same verification, backup and rollback as always).
+  const code = fresh ? await cmdUpdate({ install: true }) : await cmdUpdate();
+  if (code !== EXIT.ok) return code;
+  state.extensionDir = extDir;
+  fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
+  // 3) First install: the only manual step Chrome requires (it never lets a program load an extension by itself).
+  if (fresh) {
+    // clip.exe reads UTF-16LE with a BOM correctly (Korean user names in the path).
+    const clipText = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(extDir, 'utf16le')]);
+    const copied = process.platform === 'win32' || TEST ? osRun('clip', [], clipText) : false;
+    const browser = findBrowser();
+    if (browser) osRun(browser.exe, [browser.page]);
+    else if (TEST) osRun('chrome', ['chrome://extensions']);
+    say(['', '이제 Chrome에서 한 번만:',
+      `  1. 열린 확장 프로그램 페이지에서 "개발자 모드" 켜기 (안 열렸으면 주소창에 ${browser?.page ?? 'chrome://extensions (Edge는 edge://extensions)'})`,
+      '  2. "압축해제된 확장 프로그램을 로드합니다" 클릭',
+      `  3. 폴더 선택 창 주소칸에 ${copied ? 'Ctrl+V(경로가 복사되어 있음)' : '아래 경로 입력'} → "폴더 선택"`,
+      `     ${extDir}`, ''].join('\n'));
+  }
+  // 4) Optional daily update (permission changes are never applied unattended).
+  const tool = path.join(TOOL_HOME, 'agentdock-update.cmd');
+  if (process.platform === 'win32' || TEST) {
+    if (await confirm('매일 오전 9시에 자동 업데이트를 확인할까요? (권한이 바뀌는 업데이트는 자동 적용하지 않음)')) {
+      const ok = osRun('schtasks', ['/Create', '/F', '/SC', 'DAILY', '/ST', '09:00', '/TN', 'AgentDock Update', '/TR', `"${tool}" update --non-interactive`]);
+      say(ok ? '예약 작업 "AgentDock Update"를 등록했습니다. 끄려면: schtasks /Delete /TN "AgentDock Update" /F' : '예약 작업 등록에 실패했습니다. 나중에 README의 명령으로 등록할 수 있습니다.');
+    }
+  }
+  say(`완료. 이후 업데이트: "${tool}" update`);
+  return EXIT.ok;
+}
+
+const COMMANDS = { status: cmdStatus, check: cmdCheck, update: () => cmdUpdate(), install: () => cmdUpdate({ install: true }), rollback: cmdRollback, setup: cmdSetup };
 
 async function main() {
   const run = COMMANDS[cmd];
   if (!run) {
-    console.log('사용법: agentdock-update <status|check|update|install|rollback> [--dir <확장 폴더>] [--non-interactive]');
+    console.log('사용법: agentdock-update <setup|status|check|update|install|rollback> [--dir <확장 폴더>] [--non-interactive]');
     return EXIT.usage;
   }
   let unlock = () => {};
   try {
-    if (['update', 'install', 'rollback'].includes(cmd)) unlock = lock();
+    if (['update', 'install', 'rollback', 'setup'].includes(cmd)) unlock = lock();
     return await run();
   } catch (e) {
     say(`실패: ${e.message}`);
@@ -376,6 +483,7 @@ async function main() {
     return EXIT.failed;
   } finally {
     unlock();
+    rl?.close();
   }
 }
 

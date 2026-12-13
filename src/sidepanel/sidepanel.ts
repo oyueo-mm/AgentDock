@@ -1,4 +1,5 @@
 import { STATE_LABEL_KO } from '../core/reducer';
+import { initDataUi } from './data-ui';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
 import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
@@ -280,10 +281,13 @@ function renderLocalUpdate(s: LocalUpdateView | undefined) {
   box.hidden = true;
 }
 
+function openAnalytics() { void chrome.tabs.create({ url: chrome.runtime.getURL('analytics/analytics.html') }); }
+
 let renderedSettings = false;
 async function init() {
   await initIdeaDockUi();
   initSnapPromptUi();
+  await initDataUi();
   await load();
   // Opening the panel also checks the extension folder for files replaced by the updater tool.
   void send({ type: 'panel:local-update' }).catch(() => {});
@@ -303,10 +307,12 @@ async function init() {
     { id: 'resume', title: '알림 다시 켜기', run: () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); } },
     { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(load) },
     { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },
+    { id: 'analytics', title: '생산성 분석 열기', run: openAnalytics },
     { id: 'queue', title: '지시문 대기열 열기', run: () => { ($('queueBox') as HTMLDetailsElement).open = true; $('qText').focus(); } },
     { id: 'links', title: '프로젝트 링크 설정', run: () => { ($('linksBox') as HTMLDetailsElement).open = true; } },
     { id: 'ideadock', title: 'IdeaDock 아이디어 가져오기', run: () => { ($('ideaBox') as HTMLDetailsElement).open = true; } },
   ]);
+  $('openAnalytics').onclick = openAnalytics;
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
