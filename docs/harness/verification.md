@@ -48,3 +48,22 @@ GitHub 상태는 손으로 만든 사실(facts) 고정값, 수집기는 가짜 f
 | GitHub Actions 체크 → `verification.result` 변환 | ⬜ 미실행 |
 | Claude in Chrome 브라우저 검증 결과 수집 | ⬜ 미실행 |
 | 실제 LLM이 생성한 인젝션 문구에 대한 Planner/Context Manager 방어 | ⬜ 미실행 (엔진 밖 영역) |
+
+## 실제 연동 검증 3 — 연속 자동 개발 실험 (2026-12-13, AgentDock 한정)
+
+승인 범위: 하루 4회(24시간 이동 창, 전날 첫 실행 1회 포함 → 남은 3회), 동시 1개, 자동 병합은 low·docs/tests/improvement만, 추가 과금 없음. 의도적 실패(자동 수정) 실험은 사용자 결정으로 다음 한도 회복 이후로 미룸.
+
+| 단계 | 결과 | 증거 |
+| --- | --- | --- |
+| 실행 전 점검 | `.harness/STOP` 없음, 저장소 변수 없음, 열린 하네스 PR 없음, 예약 작업 지침 v2 반영 확인 | 설정 화면·예약 작업 페이지 |
+| 중복 실행 방지 | 수동 실행 2회 연속 → 1회만 `harness/harness-payload-tests/a1` 점유, 다른 1회는 "max active tasks 1"로 실행 없음 | Dispatch #20·#21 |
+| 자동 구현 | 작업 세션이 PR #19 생성, 허용 파일 1개(`packages/harness/tests/payload.test.ts`, +116), check·guard·harness 통과 | PR #19 |
+| 독립 검증 | 하네스가 head `91f84cb`에 `harness/review-dispatch` 표시 후 새 세션 호출 → 같은 커밋에 `harness-review/…/91f84cb…-pass` | 상태·ref |
+| 자동 병합 | 하네스가 sha 고정 squash 병합(병합자 github-actions) | PR #19 merged |
+| 후속 자동 착수 | 병합 직후 Dispatch 재실행 → `harness-ops-guide` 시작 → PR #21(`docs/harness/operations.md` +68), 검사 3종 통과 | Dispatch #24, PR #21 |
+| 한도 | 다음 실행: "daily dispatch cap 4 reached", PR #21은 "independent review needed"로 대기(검증 디스패치 없음) | Dispatch #26 |
+| 범위·보호 | 두 PR 모두 allowedPaths 안, 보호 경로 변경 없음 | PR 파일 목록 |
+
+사용량: 예약 작업 실행 4회(구독 사용량), 추가 크레딧·별도 API 없음.
+미검증: 실제 실패 후 자동 수정(fix) 라운드, 검증 불합격 경로, 병합 실패 기록 — 가상 테스트만 통과.
+정지: GitHub가 변수 삭제·수정에 추가 인증(Confirm access, GitHub Mobile)을 요구해 Claude가 끌 수 없었음 → 사용자에게 HARNESS_LIVE 삭제 요청. 한도 창이 풀리기 전(전날 실행 20:38Z 기준)에 꺼야 PR #21 검증이 자동으로 이어지지 않는다.
