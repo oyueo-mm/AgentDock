@@ -107,6 +107,8 @@ export interface GitHubFacts {
   branches: BranchFact[];
   pulls: PullFact[];
   reviews?: ReviewFact[];
+  /** Experiments whose end was recorded (`harness-state/<id>/<state>` refs). An ended id never restarts. */
+  endedExperiments?: { id: string; state: string }[];
 }
 
 export type HarnessTaskState =

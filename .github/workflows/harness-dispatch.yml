@@ -94,6 +94,8 @@ jobs:
           grep -q 'HTTP 404' <<<"$out" || { echo "::error::cannot read STOP state"; exit 1; }
           exp=$(gh api "$r/contents/.harness/experiment.json?ref=main" --jq .content | base64 -d)
           [ -n "$EXP_ID" ] && [ "$(jq -r .id <<<"$exp")" = "$EXP_ID" ] || { echo "::error::experiment approval changed since planning"; exit 1; }
+          cfg=$(gh api "$r/contents/.harness/config.json?ref=main" --jq .content | base64 -d)
+          [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
           expires=$(jq -r .expiresAt <<<"$exp")
           [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
           echo "approval $EXP_ID valid until $expires"
@@ -142,6 +144,8 @@ jobs:
           grep -q 'HTTP 404' <<<"$out" || { echo "::error::cannot read STOP state"; exit 1; }
           exp=$(gh api "$r/contents/.harness/experiment.json?ref=main" --jq .content | base64 -d)
           [ -n "$EXP_ID" ] && [ "$(jq -r .id <<<"$exp")" = "$EXP_ID" ] || { echo "::error::experiment approval changed since planning"; exit 1; }
+          cfg=$(gh api "$r/contents/.harness/config.json?ref=main" --jq .content | base64 -d)
+          [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
           expires=$(jq -r .expiresAt <<<"$exp")
           [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
           echo "approval $EXP_ID valid until $expires"

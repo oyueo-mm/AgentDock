@@ -97,6 +97,13 @@ describe('experiment approval gate', () => {
     expect(schedule(queue(qt('a')), cfg(), facts(), exp({ id: 'Bad Id', goalTasks: [] })).decision.action).toBe('none');
   });
 
+  it('an id whose end was recorded never restarts, even with a longer expiry or bigger budget', () => {
+    const r = schedule(queue(qt('a'), qt('b')), cfg(), facts({ endedExperiments: [{ id: 'exp-2', state: 'exhausted' }] }), exp({ maxDispatches: 99 }));
+    expect(r.experiment).toMatchObject({ state: 'invalid', reason: expect.stringMatching(/already ended/) });
+    expect(r.decision.action).toBe('none');
+    expect(schedule(queue(qt('a'), qt('b')), cfg(), facts({ endedExperiments: [{ id: 'exp-1', state: 'exhausted' }] }), exp()).decision.action).toBe('start');
+  });
+
   it('emergency stop still wins over an active approval', () => {
     expect(schedule(queue(qt('a'), qt('b')), cfg(), facts({ stop: true }), exp()).decision.action).toBe('none');
   });

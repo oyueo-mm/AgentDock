@@ -49,6 +49,10 @@ export function evaluateExperiment(
   ) {
     return { ...base, state: 'invalid', reason: 'experiment.json is malformed' };
   }
+  const ended = (facts.endedExperiments ?? []).find((e) => e.id === exp.id);
+  if (ended) {
+    return { ...base, state: 'invalid', reason: `experiment ${exp.id} already ended (${ended.state}); approve a new id to resume` };
+  }
   const now = Date.parse(facts.now);
   const used = countDispatchesSince(cfg, facts, approved);
   const st = { ...base, used };

@@ -68,9 +68,14 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
 
   const reviewRefs = (await get<{ ref: string; object: { sha: string } }[]>(`${r}/git/matching-refs/heads/${REVIEW_PREFIX}`)) ?? [];
   const reviews = parseReviewRefs(reviewRefs);
+  const stateRefs = (await get<{ ref: string }[]>(`${r}/git/matching-refs/heads/harness-state/`)) ?? [];
+  const endedExperiments = stateRefs.flatMap((x) => {
+    const m = /^refs\/heads\/harness-state\/([a-z0-9][a-z0-9-]{0,47})\/([a-z_]+)$/.exec(x.ref);
+    return m ? [{ id: m[1]!, state: m[2]! }] : [];
+  });
 
   const stopFile = await get(`${r}/contents/.harness/STOP?ref=${encodeURIComponent(o.baseBranch)}`, true);
-  return { now: (o.now ?? new Date()).toISOString(), stop: stopFile !== null, branches, pulls, reviews };
+  return { now: (o.now ?? new Date()).toISOString(), stop: stopFile !== null, branches, pulls, reviews, endedExperiments };
 }
 
 export const REVIEW_PREFIX = 'harness-review/';

@@ -230,6 +230,7 @@ describe('collector (fake fetch)', () => {
         { filename: 'docs/a.md' },
         { filename: 'docs/b.md', previous_filename: '.harness/config.json' },
       ],
+      '/repos/o/r/git/matching-refs/heads/harness-state/': [{ ref: 'refs/heads/harness-state/exp-1/exhausted' }, { ref: 'refs/heads/harness-state/BAD/x' }],
       '/repos/o/r/git/matching-refs/heads/harness-review/': [{ ref: `refs/heads/harness-review/a/${SHA40}-pass`, object: { sha: SHA40 } }],
     };
     const methods: string[] = [];
@@ -251,6 +252,7 @@ describe('collector (fake fetch)', () => {
     expect(f.pulls[0]!.commits[0]!.mergeFailedAt).toBe(hoursAgo(0.1));
     expect(f.pulls[0]!.files).toEqual(['docs/a.md', 'docs/b.md', '.harness/config.json']);
     expect(f.pulls[1]!.files).toBeUndefined(); // fork: nothing collected
+    expect(f.endedExperiments).toEqual([{ id: 'exp-1', state: 'exhausted' }]);
     expect(f.reviews).toEqual([{ taskId: 'a', sha: SHA40, verdict: 'pass' }]);
   });
 });

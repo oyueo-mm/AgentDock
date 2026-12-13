@@ -83,8 +83,9 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 - 파일이 없거나 형식이 틀리면 아무것도 실행·병합하지 않는다(`not_approved`/`invalid`).
 - `approvedAt` 이후의 디스패치(start·fix·review)만 센다. `maxDispatches`에 닿으면 `exhausted`. GitHub 기록에서 계산하므로 24시간 한도가 풀려도 다시 켜지지 않는다. 이미 검증된 PR의 병합(AI 없음)만 허용.
 - `expiresAt`이 지나면 `expired`, `goalTasks`가 모두 완료되면 `goal_reached`: 디스패치와 병합 모두 멈춘다.
-- 재개는 새 `id`·`approvedAt`의 experiment.json 병합으로만.
-- 디스패치·병합 직전에 워크플로가 main의 STOP·experiment.json을 다시 읽어 같은 실험 id인지, 만료 전인지 재검사한다(실패 시 아무것도 안 함).
+- 재개는 새 `id`·`approvedAt`의 experiment.json 병합으로만. 종료가 기록된 id(`harness-state/<id>/*`)는 기한·횟수를 늘려도 다시 켜지지 않는다.
+- 사용 횟수는 하네스 브랜치·PR·상태 표시에서 센다. PR 없는 하네스 브랜치를 손으로 지우면 횟수가 줄어드니 지우지 않는다.
+- 디스패치·병합 직전에 워크플로가 main의 STOP·config.json·experiment.json을 다시 읽어 정지 여부, `enabled`·`live`, 같은 실험 id, 만료 전인지 재검사한다(실패 시 아무것도 안 함).
 - 종료 상태와 사유는 Dispatch 요약에 표시되고, live일 때 `harness-state/<id>/<state>` ref로 남는다.
 - 일일 한도(`maxDispatchPerDay`)는 그대로 별도 상한으로 유지된다.
 
