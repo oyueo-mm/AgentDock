@@ -385,7 +385,7 @@ function osRun(cmdName, args, input) {
   if (TEST) { say(`[test] ${cmdName} ${args.join(' ')}`); return true; }
   // A browser is started detached so setup can finish while it stays open.
   if (/\.exe$/i.test(cmdName) && !input) {
-    try { spawn(cmdName, args, { detached: true, stdio: 'ignore' }).unref(); return true; } catch { return false; }
+    try { const c = spawn(cmdName, args, { detached: true, stdio: 'ignore' }); c.on('error', () => {}); c.unref(); return true; } catch { return false; }
   }
   const r = spawnSync(cmdName, args, { input, stdio: input ? ['pipe', 'ignore', 'ignore'] : 'ignore', windowsHide: true });
   return r.status === 0;

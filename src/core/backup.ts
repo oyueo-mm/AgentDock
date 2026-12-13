@@ -48,7 +48,7 @@ export function backupFileName(now = new Date()): string {
 }
 
 /** Only https claude.ai work pages (Code, projects, chats) may be stored as workspace tabs. */
-const WORK_PATHS = ['/code', '/project', '/chat', '/new', '/recents'];
+const WORK_PATHS = ['/code', '/project', '/projects', '/chat', '/new', '/recents'];
 export function claudeUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   try {
