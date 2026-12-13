@@ -9,3 +9,4 @@ export { schedule, deriveStatuses, validateQueue, verdict, branchFor, parseBranc
 export { buildFirePayload, renderSummary } from './github/payload.js';
 export { collectFacts, parseReviewRefs, REVIEW_PREFIX } from './github/collect.js';
 export { checkScope, pathMatches, ALWAYS_PROTECTED } from './github/scope.js';
+export { evaluateExperiment, countDispatchesSince } from './github/experiment.js';

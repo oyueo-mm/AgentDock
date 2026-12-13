@@ -4,16 +4,17 @@
  *
  *   node dist/harness-cli.mjs collect --config .harness/config.json > facts.json
  *   node dist/harness-cli.mjs plan --config .harness/config.json --queue .harness/queue.json \
- *        --facts facts.json --out decision.json --summary summary.md [--live]
+ *        --experiment .harness/experiment.json --facts facts.json --out decision.json --summary summary.md [--live]
+ *        (a missing experiment file means "not approved": nothing is dispatched or merged)
  *   node dist/harness-cli.mjs scope --config .harness/config.json --queue .harness/queue.json \
  *        --branch harness/<task>/a1 --files files.txt   (exit 1 on violation)
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { collectFacts } from './collect.js';
 import { buildFirePayload, renderSummary } from './payload.js';
 import { checkScope } from './scope.js';
 import { parseBranch, schedule } from './scheduler.js';
-import type { GitHubFacts, HarnessConfig, Queue } from './types.js';
+import type { Experiment, GitHubFacts, HarnessConfig, Queue } from './types.js';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -60,7 +61,9 @@ async function main(): Promise<void> {
     const queue = readJson<Queue>(need('queue'));
     const facts = readJson<GitHubFacts>(need('facts'));
     const live = process.argv.includes('--live') && cfg.mode === 'live';
-    const result = schedule(queue, cfg, facts);
+    const expPath = arg('experiment') ?? '.harness/experiment.json'; // missing file → not approved
+    const experiment = existsSync(expPath) ? readJson<Experiment>(expPath) : null;
+    const result = schedule(queue, cfg, facts, experiment);
     const payload = buildFirePayload(result.decision, queue, cfg, repo);
     writeFileSync(need('out'), JSON.stringify({ ...result, live, payload }, null, 2));
     writeFileSync(need('summary'), renderSummary(result, live) + (payload ? `\n\n<details><summary>예약 작업 전달 내용</summary>\n\n${payload}\n</details>\n` : ''));

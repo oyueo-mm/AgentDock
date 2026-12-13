@@ -1,6 +1,8 @@
 import { topoSort } from '../dag.js';
 import { checkScope } from './scope.js';
+import { evaluateExperiment } from './experiment.js';
 import type {
+  Experiment,
   CommitFact,
   Decision,
   GitHubFacts,
@@ -269,17 +271,26 @@ export function countDispatches(cfg: HarnessConfig, facts: GitHubFacts): number 
   return claims.size + fixes;
 }
 
-export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): SchedulerResult {
+/**
+ * `experiment`: undefined = no approval gate (library/tests only); null = no approval file (CLI) → nothing runs.
+ */
+export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts, experiment?: Experiment | null): SchedulerResult {
   validateQueue(queue, cfg);
   const statuses = deriveStatuses(queue, cfg, facts);
   const notices = statuses
     .filter((s) => ['failed', 'unknown', 'awaiting_approval'].includes(s.state))
     .map((s) => `${s.id}: ${s.state} — ${s.reason}`);
   const dispatchesLast24h = countDispatches(cfg, facts);
-  const result = (decision: Decision): SchedulerResult => ({ decision, statuses, notices, dispatchesLast24h });
+  const exp = experiment === undefined ? undefined : evaluateExperiment(experiment, cfg, facts, statuses);
+  const result = (decision: Decision): SchedulerResult => ({ decision, statuses, notices, dispatchesLast24h, ...(exp ? { experiment: exp } : {}) });
 
   if (!cfg.enabled) return result({ action: 'none', reason: 'disabled (config.enabled=false)' });
   if (facts.stop) return result({ action: 'none', reason: 'emergency stop is set' });
+  // Approval gate. An exhausted experiment may still merge work it already paid for (merging uses no AI);
+  // every other non-active state stops dispatches AND merges.
+  if (exp && exp.state !== 'active' && exp.state !== 'exhausted') {
+    return result({ action: 'none', reason: `experiment ${exp.state}: ${exp.reason}` });
+  }
 
   // Merging a verified PR costs no AI usage, so it is not subject to the daily dispatch cap.
   const taskById = new Map(queue.tasks.map((t) => [t.id, t]));
@@ -290,6 +301,7 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts): 
     }
     notices.push(`${s.id}: PR #${s.pr} 검증 통과, 사용자 병합 대기 (자동 병합 정책 밖)`);
   }
+  if (exp && exp.state === 'exhausted') return result({ action: 'none', reason: `experiment exhausted: ${exp.reason}` });
   if (dispatchesLast24h >= cfg.maxDispatchPerDay) {
     return result({ action: 'none', reason: `daily dispatch cap ${cfg.maxDispatchPerDay} reached` });
   }

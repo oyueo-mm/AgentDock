@@ -33,6 +33,8 @@ jobs:
     outputs:
       action: ${{ steps.plan.outputs.action }}
       live: ${{ steps.plan.outputs.live }}
+      exp_id: ${{ steps.plan.outputs.exp_id }}
+      exp_state: ${{ steps.plan.outputs.exp_state }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,10 +56,12 @@ jobs:
         run: |
           set -euo pipefail
           node packages/harness/dist/harness-cli.mjs plan --config .harness/config.json --queue .harness/queue.json \
-            --facts facts.json --out decision.json --summary summary.md $LIVE_FLAG
+            --experiment .harness/experiment.json --facts facts.json --out decision.json --summary summary.md $LIVE_FLAG
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
           echo "action=$(jq -r .decision.action decision.json)" >> "$GITHUB_OUTPUT"
           echo "live=$(jq -r .live decision.json)" >> "$GITHUB_OUTPUT"
+          echo "exp_id=$(jq -r '.experiment.id // ""' decision.json)" >> "$GITHUB_OUTPUT"
+          echo "exp_state=$(jq -r '.experiment.state // ""' decision.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: harness-decision
@@ -78,7 +82,25 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: harness-decision
+      - name: Re-check approval right before acting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXP_ID: ${{ needs.plan.outputs.exp_id }}
+        run: |
+          set -euo pipefail
+          r="repos/$GITHUB_REPOSITORY"
+          # emergency stop on the base branch now (404 = not set; any other error fails closed)
+          if out=$(gh api "$r/contents/.harness/STOP?ref=main" 2>&1); then echo "::error::emergency stop is set"; exit 1; fi
+          grep -q 'HTTP 404' <<<"$out" || { echo "::error::cannot read STOP state"; exit 1; }
+          exp=$(gh api "$r/contents/.harness/experiment.json?ref=main" --jq .content | base64 -d)
+          [ -n "$EXP_ID" ] && [ "$(jq -r .id <<<"$exp")" = "$EXP_ID" ] || { echo "::error::experiment approval changed since planning"; exit 1; }
+          cfg=$(gh api "$r/contents/.harness/config.json?ref=main" --jq .content | base64 -d)
+          [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
+          expires=$(jq -r .expiresAt <<<"$exp")
+          [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
+          echo "approval $EXP_ID valid until $expires"
       - name: Merge exactly the verified commit
+        id: merge
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -90,7 +112,7 @@ jobs:
           echo "merged #$pr @ $sha" >> "$GITHUB_STEP_SUMMARY"
           gh workflow run harness-dispatch.yml --ref main -R "$GITHUB_REPOSITORY"
       - name: Record failed merge (no retry loop)
-        if: failure()
+        if: failure() && steps.merge.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -110,6 +132,23 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: harness-decision
+      - name: Re-check approval right before acting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXP_ID: ${{ needs.plan.outputs.exp_id }}
+        run: |
+          set -euo pipefail
+          r="repos/$GITHUB_REPOSITORY"
+          # emergency stop on the base branch now (404 = not set; any other error fails closed)
+          if out=$(gh api "$r/contents/.harness/STOP?ref=main" 2>&1); then echo "::error::emergency stop is set"; exit 1; fi
+          grep -q 'HTTP 404' <<<"$out" || { echo "::error::cannot read STOP state"; exit 1; }
+          exp=$(gh api "$r/contents/.harness/experiment.json?ref=main" --jq .content | base64 -d)
+          [ -n "$EXP_ID" ] && [ "$(jq -r .id <<<"$exp")" = "$EXP_ID" ] || { echo "::error::experiment approval changed since planning"; exit 1; }
+          cfg=$(gh api "$r/contents/.harness/config.json?ref=main" --jq .content | base64 -d)
+          [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
+          expires=$(jq -r .expiresAt <<<"$exp")
+          [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
+          echo "approval $EXP_ID valid until $expires"
       - name: Check fire secrets
         env:
           FIRE_URL: ${{ secrets.HARNESS_ROUTINE_FIRE_URL }}
@@ -184,3 +223,29 @@ jobs:
             exit 1
           fi
           echo "session: $(jq -r '.claude_code_session_url // "?"' resp.json)" >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    # Persist why an approved experiment ended (expired / exhausted / goal_reached) as a ref on the
+    # base commit: harness-state/<experiment>/<state>. Creating it again is a no-op (422).
+    needs: plan
+    if: contains(fromJSON('["expired","exhausted","goal_reached"]'), needs.plan.outputs.exp_state) && needs.plan.outputs.live == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Record experiment end
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXP_ID: ${{ needs.plan.outputs.exp_id }}
+          EXP_STATE: ${{ needs.plan.outputs.exp_state }}
+        run: |
+          set -euo pipefail
+          ref="refs/heads/harness-state/$EXP_ID/$EXP_STATE"
+          if gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$GITHUB_SHA" > /dev/null 2>err.txt; then
+            echo "recorded $ref" >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q 'Reference already exists' err.txt; then
+            echo "already recorded: $ref" >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat err.txt; exit 1
+          fi
