@@ -47,17 +47,23 @@ export function backupFileName(now = new Date()): string {
   return `agentdock-backup-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}.json`;
 }
 
-/** Only https claude.ai pages may be stored as workspace tabs. */
+/** Only https claude.ai work pages (Code, projects, chats) may be stored as workspace tabs. */
+const WORK_PATHS = ['/code', '/project', '/chat', '/new', '/recents'];
 export function claudeUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   try {
     const u = new URL(raw);
-    return u.protocol === 'https:' && u.hostname === 'claude.ai' ? u.toString() : null;
+    const okPath = WORK_PATHS.some((p) => u.pathname === p || u.pathname.startsWith(`${p}/`));
+    return u.protocol === 'https:' && u.hostname === 'claude.ai' && !u.username && !u.password && okPath ? u.toString() : null;
   } catch {
     return null;
   }
 }
 
+/** Sensible ranges, so a crafted file can't e.g. switch completion detection off with a huge delay. */
+const NUM_RANGE: Record<string, [number, number]> = {
+  volume: [0, 1], renotifyMinutes: [0, 60], minWorkingMsForCompletion: [0, 120_000], completionConfirmMs: [0, 30_000],
+};
 const str = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -71,7 +77,10 @@ function cleanSettings(raw: unknown): Partial<Settings> {
     if (!(k in d) || k === 'pausedUntil') continue; // a pause is about "now", not worth restoring
     const def = d[k];
     if (typeof def === 'boolean' && typeof v === 'boolean') (out as Record<string, unknown>)[k] = v;
-    else if (typeof def === 'number' && typeof v === 'number' && Number.isFinite(v) && v >= 0) (out as Record<string, unknown>)[k] = v;
+    else if (typeof def === 'number' && typeof v === 'number' && Number.isFinite(v)) {
+      const [lo, hi] = NUM_RANGE[k] ?? [0, 1e9];
+      (out as Record<string, unknown>)[k] = Math.min(hi, Math.max(lo, v));
+    }
     else if (k === 'alertModes' && isObj(v)) {
       out.alertModes = Object.fromEntries(Object.entries(v).filter(([, m]) => m === 'all' || m === 'attention' || m === 'off').slice(0, 1000)) as Settings['alertModes'];
     } else if (k === 'notifyOn' && isObj(v)) {
@@ -79,7 +88,6 @@ function cleanSettings(raw: unknown): Partial<Settings> {
       for (const s of Object.keys(DEFAULT_SETTINGS.notifyOn) as Array<keyof Settings['notifyOn']>) if (typeof v[s] === 'boolean') out.notifyOn[s] = v[s] as boolean;
     }
   }
-  if (typeof out.volume === 'number') out.volume = Math.min(1, out.volume);
   return out;
 }
 
@@ -191,10 +199,15 @@ export function planRestore(current: BackupData, b: BackupData, mode: 'merge' | 
   const wsHave = new Set(current.workspaces.map((w) => w.id));
   const workspaces = [...current.workspaces, ...b.workspaces.filter((w) => !wsHave.has(w.id))];
   const imageIds = added.map((q) => q.id).filter((id) => b.images[id]);
+  const settings: Partial<Settings> = { ...b.settings, ...current.settings };
+  // Per-project alert modes merge per key (current wins), so the backup's other projects are kept.
+  if (b.settings.alertModes || current.settings.alertModes) settings.alertModes = { ...(b.settings.alertModes ?? {}), ...(current.settings.alertModes ?? {}) };
+  const settingsAdded = Object.keys(b.settings).some((k) => !(k in current.settings))
+    || Object.keys(b.settings.alertModes ?? {}).some((k) => !(k in (current.settings.alertModes ?? {})));
   return {
-    settings: { ...b.settings, ...current.settings },
+    settings,
     queue: [...current.queue, ...added].slice(0, MAX_QUEUE),
     links, workspaces, imageIds,
-    summary: { queueAdded: added.length, queueKept: current.queue.length, links: Object.keys(links).length - Object.keys(current.links).length, workspaces: workspaces.length - current.workspaces.length, images: imageIds.length, settings: false },
+    summary: { queueAdded: added.length, queueKept: current.queue.length, links: Object.keys(links).length - Object.keys(current.links).length, workspaces: workspaces.length - current.workspaces.length, images: imageIds.length, settings: settingsAdded },
   };
 }

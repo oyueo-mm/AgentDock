@@ -6,7 +6,7 @@
 // the download (GitHub digest + SHA256SUMS), backs up the installed copy, swaps the files and rolls
 // back on any failure. The running extension notices the new files and reloads itself; chrome.storage
 // (settings, queue, history) is kept because the folder and the manifest key stay the same.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -383,6 +383,10 @@ async function cmdRollback() {
 /** Runs an OS command; in tests it is only recorded. */
 function osRun(cmdName, args, input) {
   if (TEST) { say(`[test] ${cmdName} ${args.join(' ')}`); return true; }
+  // A browser is started detached so setup can finish while it stays open.
+  if (/\.exe$/i.test(cmdName) && !input) {
+    try { spawn(cmdName, args, { detached: true, stdio: 'ignore' }).unref(); return true; } catch { return false; }
+  }
   const r = spawnSync(cmdName, args, { input, stdio: input ? ['pipe', 'ignore', 'ignore'] : 'ignore', windowsHide: true });
   return r.status === 0;
 }
@@ -396,6 +400,18 @@ function copyTool() {
   }
 }
 
+/** Installed Chrome (preferred) or Edge on Windows, and its extensions page. */
+function findBrowser() {
+  if (process.platform !== 'win32') return null;
+  const env = process.env;
+  const chrome = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean).map((b) => path.join(b, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+  const edge = [env['PROGRAMFILES(X86)'], env.PROGRAMFILES].filter(Boolean).map((b) => path.join(b, 'Microsoft', 'Edge', 'Application', 'msedge.exe'));
+  const c = chrome.find((p) => fs.existsSync(p));
+  if (c) return { exe: c, page: 'chrome://extensions' };
+  const e = edge.find((p) => fs.existsSync(p));
+  return e ? { exe: e, page: 'edge://extensions' } : null;
+}
+
 const isAgentDock = (dir) => readJson(path.join(dir, 'manifest.json'))?.name === 'AgentDock';
 
 async function cmdSetup() {
@@ -406,6 +422,7 @@ async function cmdSetup() {
   if (opt('dir')) extDir = path.resolve(opt('dir'));
   else if (state.extensionDir && isAgentDock(state.extensionDir)) extDir = state.extensionDir;
   else if (isAgentDock(DEFAULT_EXT)) extDir = DEFAULT_EXT;
+  else if (flag('non-interactive')) { extDir = DEFAULT_EXT; fresh = true; }
   else {
     const p = (await ask('이미 AgentDock을 압축 해제해 쓰고 있다면 그 폴더 경로를 붙여넣고 Enter, 처음이면 그냥 Enter:')).trim().replace(/^"|"$/g, '');
     if (p && isAgentDock(p)) extDir = path.resolve(p);
@@ -424,10 +441,14 @@ async function cmdSetup() {
   fs.writeFileSync(STATE, JSON.stringify(state, null, 2));
   // 3) First install: the only manual step Chrome requires (it never lets a program load an extension by itself).
   if (fresh) {
-    const copied = process.platform === 'win32' ? osRun('clip', [], extDir) : TEST && osRun('clip', [], extDir);
-    if (process.platform === 'win32' || TEST) osRun('cmd', ['/c', 'start', '', 'chrome', 'chrome://extensions']);
+    // clip.exe reads UTF-16LE with a BOM correctly (Korean user names in the path).
+    const clipText = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(extDir, 'utf16le')]);
+    const copied = process.platform === 'win32' || TEST ? osRun('clip', [], clipText) : false;
+    const browser = findBrowser();
+    if (browser) osRun(browser.exe, [browser.page]);
+    else if (TEST) osRun('chrome', ['chrome://extensions']);
     say(['', '이제 Chrome에서 한 번만:',
-      '  1. 열린 확장 프로그램 페이지 오른쪽 위 "개발자 모드" 켜기 (안 열렸으면 주소창에 chrome://extensions)',
+      `  1. 열린 확장 프로그램 페이지에서 "개발자 모드" 켜기 (안 열렸으면 주소창에 ${browser?.page ?? 'chrome://extensions (Edge는 edge://extensions)'})`,
       '  2. "압축해제된 확장 프로그램을 로드합니다" 클릭',
       `  3. 폴더 선택 창 주소칸에 ${copied ? 'Ctrl+V(경로가 복사되어 있음)' : '아래 경로 입력'} → "폴더 선택"`,
       `     ${extDir}`, ''].join('\n'));

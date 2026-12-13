@@ -39,6 +39,9 @@ describe('backup file', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.data.settings).toEqual({ volume: 1, alertModes: { a: 'all' } });
+    const b = parseBackup(JSON.stringify({ format: 'agentdock-backup', version: 1, settings: { completionConfirmMs: 9e12, minWorkingMsForCompletion: -5, renotifyMinutes: 1e6, __proto__: { enabled: false } } }));
+    expect(b.ok && b.data.settings).toEqual({ completionConfirmMs: 30_000, minWorkingMsForCompletion: 0, renotifyMinutes: 60 });
+    expect(({} as Record<string, unknown>).enabled).toBeUndefined();
     expect(r.data.queue.map((x) => x.id)).toEqual(['qa1', 'qa5']);
     expect(r.data.queue[1]!.images).toBeUndefined(); // images not in the file → text only
     expect(r.data.queue[0]!.images).toBe(1);
@@ -46,6 +49,10 @@ describe('backup file', () => {
     expect(r.data.workspaces).toEqual([{ id: 'w1', name: 'a', createdAt: 0, urls: ['https://claude.ai/code/x'] }]);
     expect(r.data.images).toEqual({ qa1: [png] });
     expect(claudeUrl('https://claude.ai.evil.com/')).toBeNull();
+    expect(claudeUrl('https://claude.ai/logout')).toBeNull();
+    expect(claudeUrl('https://claude.ai/settings/billing')).toBeNull();
+    expect(claudeUrl('https://claude.ai/code/session_x')).toBe('https://claude.ai/code/session_x');
+    expect(claudeUrl('https://claude.ai/project/abc')).toBe('https://claude.ai/project/abc');
   });
 });
 
@@ -59,6 +66,9 @@ describe('restore plan', () => {
     expect(Object.keys(p.links)).toHaveLength(2);
     expect(p.workspaces.map((w) => w.name)).toEqual(['m', 'n']);
     expect(p.settings).toEqual({ volume: 0.5, soundEnabled: false });
+    expect(p.summary.settings).toBe(true);
+    const modes = planRestore(data({ settings: { alertModes: { x: 'off' } } }), data({ settings: { alertModes: { x: 'all', y: 'attention' } } }), 'merge');
+    expect(modes.settings.alertModes).toEqual({ x: 'off', y: 'attention' });
     expect(p.imageIds).toEqual(['qa2']);
     expect(p.summary).toMatchObject({ queueAdded: 1, queueKept: 1, links: 1, workspaces: 1, images: 1 });
   });

@@ -19,10 +19,14 @@ export interface PersistedState {
   projectSignals?: Record<string, ProjectSignalState>;
   /** Local log of the user's "wrong alert" / "missed alert" reports (no names or URLs). */
   feedbackLog?: Array<{ kind: string; at: number; state?: string; reason?: string }>;
-  /** Local daily productivity aggregates (alerts by kind/hour/project, response times). */
+  /** Local daily productivity aggregates — kept under its own storage key 'stats' (see withState). */
   stats?: Stats;
   statsPrunedDay?: string;
 }
+
+/** Set by code that changed s.stats inside withState, so the separate 'stats' key is written. */
+let statsDirty = false;
+export function touchStats() { statsDirty = true; }
 
 /** Project name for statistics: the project's own label, not the thread name in the alert. */
 export function statLabel(s: PersistedState, sessionKey: string): string {
@@ -37,17 +41,24 @@ let chain: Promise<unknown> = Promise.resolve();
 
 export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | Promise<T>): Promise<T> {
   const run = chain.then(async () => {
-    const r = await chrome.storage.local.get(['state', 'settings']);
+    const r = await chrome.storage.local.get(['state', 'settings', 'stats']);
     const s: PersistedState = { ...EMPTY, ...(r.state as Partial<PersistedState> | undefined) };
+    // Stats live under their own key so the frequent state writes don't rewrite 90 days of data.
+    // (Older builds kept them inside state: picked up once and moved.)
+    statsDirty = !r.stats && !!s.stats;
+    s.stats = (r.stats as Stats | undefined) ?? s.stats ?? {};
     const settings = mergeSettings(r.settings as Partial<Settings> | undefined);
     const out = await fn(s, settings);
     const now = Date.now();
-    s.stats ??= {};
-    sweepResponses(s.alerts, s.sessions, s.stats, now, (k) => statLabel(s, k));
+    const stats = s.stats ?? {};
+    if (sweepResponses(s.alerts, s.sessions, stats, now, (k) => statLabel(s, k))) statsDirty = true;
     const today = new Date(now).toDateString();
-    if (s.statsPrunedDay !== today) { s.stats = pruneStats(s.stats, now); s.statsPrunedDay = today; }
+    let out2 = stats;
+    if (s.statsPrunedDay !== today) { out2 = pruneStats(stats, now); s.statsPrunedDay = today; statsDirty = true; }
     if (s.alerts.length > MAX_ALERTS) s.alerts = s.alerts.slice(-MAX_ALERTS);
-    await chrome.storage.local.set({ state: s });
+    delete s.stats;
+    await chrome.storage.local.set((statsDirty ? { state: s, stats: out2 } : { state: s }) as Record<string, unknown>);
+    statsDirty = false;
     return out;
   });
   chain = run.catch(() => {});

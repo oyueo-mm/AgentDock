@@ -12,7 +12,7 @@ import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update
 import { checkLocalUpdate, confirmLocalUpdate, finishLocalUpdate } from './local-update';
 import { claudeUrl } from '../core/backup';
 import { recordAlert } from '../core/stats';
-import { getSettings, statLabel, withState, type PersistedState } from './storage';
+import { getSettings, statLabel, touchStats, withState, type PersistedState } from './storage';
 
 const HEARTBEAT_LOST_MS = 5 * 60_000;
 const MAX_RENOTIFY = 5;
@@ -60,6 +60,7 @@ function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecor
   };
   s.alerts.push(alert);
   recordAlert((s.stats ??= {}), state, statLabel(s, session.sessionKey), now);
+  touchStats();
   void showSystemAlert(alert, settings, false);
   return alert;
 }

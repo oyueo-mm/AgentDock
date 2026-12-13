@@ -8,9 +8,10 @@ if errorlevel 1 goto nonode
 node -e "process.exit(+process.versions.node.split('.')[0]>=18?0:1)"
 if errorlevel 1 goto nonode
 node "%~dp0agentdock-update.mjs" setup %*
+set "AD_RC=%errorlevel%"
 echo.
 pause
-exit /b
+exit /b %AD_RC%
 
 :nonode
 if exist "%ProgramFiles%\nodejs\node.exe" if not defined AD_PATH_FIXED (

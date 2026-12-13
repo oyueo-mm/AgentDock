@@ -639,7 +639,8 @@ await step('backup: file has settings/queue/links/workspace (+images), no histor
   await sw.evaluate(() => chrome.storage.local.set({ queue: [], links: {}, workspaces: [] }));
 });
 await step('analytics: real alerts are counted (incl. response time) and shown; no network', async () => {
-  const st = (await sw.evaluate(() => chrome.storage.local.get('state'))).state;
+  const st = await sw.evaluate(() => chrome.storage.local.get(['state', 'stats']));
+  assert.ok(!('stats' in st.state), 'stats are kept outside the frequently written state');
   const days = Object.values(st.stats ?? {});
   const sum = (f) => days.reduce((n, d) => n + f(d), 0);
   assert.ok(sum((d) => d.counts.completed) >= 1, 'completions counted');

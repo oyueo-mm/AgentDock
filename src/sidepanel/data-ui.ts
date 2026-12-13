@@ -77,7 +77,8 @@ async function readFile(f: File) {
   }
   staged = r;
   const imgs = Object.values(r.data.images).reduce((n, l) => n + l.length, 0);
-  $('bkSummary').textContent = `${r.meta.exportedAt.slice(0, 16).replace('T', ' ')} 백업 (v${r.meta.appVersion}): 대기열 ${r.data.queue.length}개${imgs ? ` (이미지 ${imgs}장)` : ''}, 링크 ${Object.keys(r.data.links).length}개, 작업 공간 ${r.data.workspaces.length}개, 설정 ${Object.keys(r.data.settings).length ? '포함' : '없음'}.`;
+  $('bkSummary').title = r.data.workspaces.map((w) => `${w.name}: ${w.urls.join(', ')}`).join('\n');
+  $('bkSummary').textContent = `${r.meta.exportedAt.slice(0, 16).replace('T', ' ')} 백업 (v${r.meta.appVersion}): 대기열 ${r.data.queue.length}개${imgs ? ` (이미지 ${imgs}장)` : ''}, 링크 ${Object.keys(r.data.links).length}개, 작업 공간 ${r.data.workspaces.length}개(탭 ${r.data.workspaces.reduce((n, w) => n + w.urls.length, 0)}개, 주소는 마우스를 올리면 보임), 설정 ${Object.keys(r.data.settings).length ? '포함' : '없음'}.`;
   box.hidden = false;
   $('bkMsg').textContent = '';
 }
@@ -88,9 +89,11 @@ async function apply(mode: 'merge' | 'replace') {
   const plan: RestorePlan = planRestore(before, staged.data, mode);
   // Keep what was here so "되돌리기" can put it back (images of existing items are never deleted).
   await chrome.storage.local.set({ restoreUndo: { at: Date.now(), settings: before.settings, queue: before.queue, links: before.links, workspaces: before.workspaces } });
+  // Never overwrite images already stored here (undo restores text only, so they must survive).
+  const haveImages = new Set(before.queue.filter((q) => q.images).map((q) => q.id));
   for (const id of plan.imageIds) {
     const urls = staged.data.images[id];
-    if (urls?.length) await putImages(id, urls.map(dataUrlToBlob));
+    if (urls?.length && !haveImages.has(id)) await putImages(id, urls.map(dataUrlToBlob));
   }
   await chrome.storage.local.set({ settings: plan.settings, queue: plan.queue, links: plan.links, workspaces: plan.workspaces });
   const s = plan.summary;

@@ -71,7 +71,8 @@ export function recordResponse(stats: Stats, alertAt: number, respondedAt: numbe
 }
 
 export function pruneStats(stats: Stats, now: number, keepDays = KEEP_DAYS): Stats {
-  const oldest = dayKey(now - (keepDays - 1) * 86_400_000);
+  const d = new Date(now);
+  const oldest = dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (keepDays - 1), 12).getTime());
   return Object.fromEntries(Object.entries(stats).filter(([k]) => k >= oldest));
 }
 
@@ -98,8 +99,10 @@ export function summarize(stats: Stats, now: number, rangeDays: number): Summary
   const buckets = Array(RESPONSE_BUCKETS_MS.length + 1).fill(0) as number[];
   const proj = new Map<string, ProjectDay>();
   let rSum = 0, rCount = 0;
+  const today = new Date(now);
   for (let i = rangeDays - 1; i >= 0; i--) {
-    const key = dayKey(now - i * 86_400_000);
+    // Calendar arithmetic, not 24h steps (safe across DST changes).
+    const key = dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i, 12).getTime());
     const d = stats[key];
     if (!d) { days.push({ key, completed: 0, attention: 0, other: 0 }); continue; }
     days.push({ key, completed: d.counts.completed, attention: d.counts.needs_approval + d.counts.needs_input, other: d.counts.error + d.counts.limit_reached });
@@ -139,7 +142,8 @@ export function sweepResponses(
   stats: Stats,
   now: number,
   labelOf: (sessionKey: string) => string,
-): void {
+): boolean {
+  let changed = false;
   for (const a of alerts) {
     if (a.resolvedAt !== undefined || !isAttention(a.state)) continue;
     if (now - a.at > MAX_RESPONSE_MS) { a.resolvedAt = -1; continue; } // stale: not a response time
@@ -147,8 +151,12 @@ export function sweepResponses(
     if (!s) continue;
     const left = !isAttention(s.state) || s.stateSince > a.at;
     if (!left) continue;
+    // A closed tab, sleep or a detection gap is not the user answering.
+    if (s.state === 'disconnected' || s.state === 'unknown') { a.resolvedAt = -1; continue; }
     const at = s.stateSince >= a.at ? s.stateSince : now;
     a.resolvedAt = at;
     recordResponse(stats, a.at, at, labelOf(a.sessionKey));
+    changed = true;
   }
+  return changed;
 }

@@ -72,7 +72,11 @@ function bars(host: HTMLElement, cats: string[], series: Array<{ cls: string; na
       svg.append(tx);
     }
     const hit = el('rect', { x: L + i * bw, y: T, width: bw, height: ph, class: 'hit' });
-    tip(hit, `${c} · ${series.map((s) => `${s.name} ${s.values[i] ?? 0}`).join(' · ')}`);
+    const label = `${c} · ${series.map((s) => `${s.name} ${s.values[i] ?? 0}`).join(' · ')}`;
+    const title = el('title', {});
+    title.textContent = label; // screen readers get the value too
+    hit.append(title);
+    tip(hit, label);
     svg.append(hit);
   });
   host.append(svg);
@@ -110,6 +114,10 @@ function tables(s: Summary) {
   const pb = $('projects').querySelector('tbody')!;
   pb.replaceChildren(...s.projects.slice(0, 30).map((p) => row([p.name, String(p.alerts), String(p.attention), fmtMs(p.avgResponseMs)])));
   if (!s.projects.length) pb.append(row(['기록 없음', '', '', '']));
+  $('distTable').querySelector('tbody')!.replaceChildren(
+    ...RESPONSE_BUCKET_LABELS.map((l, i) => row([`응답 ${l}`, String(s.responseBuckets[i] ?? 0)])),
+    ...s.byHour.map((n, h) => row([`${h}시`, String(n)])),
+  );
   $('dailyTable').querySelector('tbody')!.replaceChildren(...[...s.days].reverse().map((d) => row([d.key, String(d.completed), String(d.attention), String(d.other)])));
 }
 
@@ -120,7 +128,7 @@ function row(cells: string[]) {
 }
 
 async function render() {
-  const stats = ((await chrome.storage.local.get('state')).state as { stats?: Stats } | undefined)?.stats ?? {};
+  const stats = ((await chrome.storage.local.get('stats')).stats as Stats | undefined) ?? {};
   const s = summarize(stats, Date.now(), range);
   tiles(s);
   insights(s);
@@ -140,5 +148,5 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-range]')) {
     void render();
   };
 }
-chrome.storage.onChanged.addListener((c) => { if (c.state) void render(); });
+chrome.storage.onChanged.addListener((c) => { if (c.stats) void render(); });
 void render();

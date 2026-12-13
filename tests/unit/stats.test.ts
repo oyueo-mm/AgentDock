@@ -46,6 +46,15 @@ describe('stats', () => {
     sweepResponses(alerts, sessions, s, T0 + 13 * 3600_000, () => 'A');
     expect(alerts[2]!.resolvedAt).toBe(-1);
   });
+  it('a closed tab / unknown state is not counted as the user answering', () => {
+    const s: Stats = {};
+    for (const state of ['disconnected', 'unknown']) {
+      const alerts = [{ sessionKey: 'k', state: 'needs_input', at: T0 }] as Array<{ sessionKey: string; state: string; at: number; resolvedAt?: number }>;
+      expect(sweepResponses(alerts, { k: { state, stateSince: T0 + MIN } }, s, T0 + 2 * MIN, () => 'A')).toBe(false);
+      expect(alerts[0]!.resolvedAt).toBe(-1);
+    }
+    expect(s[dayKey(T0)]).toBeUndefined();
+  });
   it('summarizes a range with empty days, median bucket and projects; prunes old days', () => {
     const s: Stats = {};
     recordAlert(s, 'completed', 'A', T0 - 2 * 86_400_000);
