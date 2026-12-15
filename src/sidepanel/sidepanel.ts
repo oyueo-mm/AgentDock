@@ -9,7 +9,7 @@ import { cleanName, cycleGroupMode, displayLabel, groupMembers, groupSessions, m
 import { initIdeaDockUi } from './ideadock-ui';
 import { initSnapPromptUi } from './snapprompt-ui';
 import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
-import { initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
+import { githubBad, githubLine, initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
 const MODE_TITLE: Record<AlertMode, string> = { all: '모든 알림 (클릭: 승인·응답만)', attention: '승인·응답 대기만 알림 (클릭: 끄기)', off: '알림 끔, 기록만 (클릭: 모두 켜기)' };
@@ -72,7 +72,8 @@ function groupHeader(group: string, items: SessionRecord[]): HTMLLIElement {
   // Waiting/error states, plus completions the user hasn't opened yet.
   const attn = items.filter((s) => ATTN.includes(s.state) || (s.state === 'completed' && !s.acknowledged)).length;
   // A collapsed group still says when something inside needs the user.
-  name.textContent = `${isCollapsed ? '▸' : '▾'} ${group} (${items.length})${attn ? ` · 확인 필요 ${attn}` : ''}`;
+  const ciBad = new Set(items.map((s) => projectKeyOf(s.sessionKey)).filter(githubBad)).size;
+  name.textContent = `${isCollapsed ? '▸' : '▾'} ${group} (${items.length})${attn ? ` · 확인 필요 ${attn}` : ''}${ciBad ? ` · CI 문제 ${ciBad}` : ''}`;
   const caret = document.createElement('span');
   const members = groupMembers(settings, group);
   const focusedAll = members.length > 0 && members.every((k) => (settings.focusKeys ?? []).includes(k));
@@ -126,6 +127,9 @@ function sessionRow(s: SessionRecord): HTMLLIElement {
     body.append(label, meta);
     const links = linkButtons(s.sessionKey);
     if (links) body.append(links);
+    // GitHub-inferred line on the project row only (its threads share the repository).
+    const gh = s.sessionKey === projectKeyOf(s.sessionKey) ? githubLine(s.sessionKey) : null;
+    if (gh) body.append(gh);
     const forget = document.createElement('button');
     forget.className = 'forget ghost';
     forget.textContent = '×';
@@ -495,6 +499,7 @@ async function init() {
     { id: 'pause30', title: '알림 30분 일시 중지', run: () => { settings = { ...settings, pausedUntil: Date.now() + 30 * 60_000 }; void chrome.storage.local.set({ settings }); } },
     { id: 'resume', title: '알림 다시 켜기', run: () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); } },
     { id: 'tile', title: '열린 프로젝트 나란히 보기 (최대 4개)', run: () => void tile(pickForTiling(lastSessions)).then((m) => { ($('dataBox') as HTMLDetailsElement).open = true; $('wsMsg').textContent = m; }) },
+    { id: 'ghrefresh', title: 'GitHub 상태 새로 고침 (조회를 켠 공개 저장소)', run: () => void send({ type: 'panel:github-refresh', force: true }) },
     { id: 'focusoff', title: '집중 모드 끄기 (모든 프로젝트 알림)', run: () => { settings = { ...settings, focusKeys: [] }; void chrome.storage.local.set({ settings }); } },
     { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(load) },
     { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },

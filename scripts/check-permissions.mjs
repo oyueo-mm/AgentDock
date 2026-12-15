@@ -5,12 +5,15 @@ import { readFile } from 'node:fs/promises';
 const m = JSON.parse(await readFile('dist/manifest.json', 'utf8'));
 const ALLOWED_PERMISSIONS = ['notifications', 'storage', 'offscreen', 'alarms', 'sidePanel', 'scripting'];
 const ALLOWED_HOSTS = ['https://claude.ai/*'];
+// User-approved (2026-12-15): optional, requested only when the user switches on GitHub status for a project.
+const ALLOWED_OPTIONAL_HOSTS = ['https://api.github.com/*'];
 const FORBIDDEN = ['<all_urls>', '*://*/*', 'tabs', 'history', 'cookies', 'webRequest', 'debugger', 'clipboardRead', 'management', 'nativeMessaging'];
 
 const errors = [];
 for (const p of m.permissions ?? []) if (!ALLOWED_PERMISSIONS.includes(p)) errors.push(`permission not allowlisted: ${p}`);
 for (const h of m.host_permissions ?? []) if (!ALLOWED_HOSTS.includes(h)) errors.push(`host not allowlisted: ${h}`);
 for (const p of m.optional_permissions ?? []) if (FORBIDDEN.includes(p)) errors.push(`forbidden optional permission: ${p}`);
+for (const h of m.optional_host_permissions ?? []) if (!ALLOWED_OPTIONAL_HOSTS.includes(h)) errors.push(`optional host not allowlisted: ${h}`);
 for (const cs of m.content_scripts ?? []) for (const u of cs.matches) if (!u.startsWith('https://claude.ai/')) errors.push(`content script outside claude.ai: ${u}`);
 if (m.externally_connectable) errors.push('externally_connectable must not be set without approval');
 
@@ -28,8 +31,13 @@ for (const f of files) {
   if (local > 1) errors.push(`more than one local own-file fetch in ${f}`);
   const fetches = (src.match(/\bfetch\(/g) ?? []).length - local;
   if (fetches === 0) continue;
-  const okFetch = f === 'background/sw.js' && fetches === 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`) && /credentials:\s*"omit"/.test(src);
-  if (!okFetch) errors.push(`fetch() not allowed in ${f} (only the release check in the service worker)`);
+  // User-approved (2026-12-15): unauthenticated read-only GETs of the official GitHub API for public
+  // repositories the user switched on — exactly one call site, fetch(ghUrl(<path>), …) with credentials omitted.
+  const gh = f === 'background/sw.js' ? (src.match(/\bfetch\(ghUrl\([A-Za-z_$][\w$]*\(/g) ?? []).length : 0;
+  const okFetch = f === 'background/sw.js' && fetches === 1 + gh && gh <= 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`)
+    && (src.match(/credentials:\s*"omit"/g) ?? []).length >= 1 + gh && (gh === 0 || /var GH_API = "https:\/\/api\.github\.com";/.test(src));
+  if (/["']?authorization["']?\s*:/i.test(src) || /\btoken=/.test(src)) errors.push(`credentials must never be sent (${f})`);
+  if (!okFetch) errors.push(`fetch() not allowed in ${f} (only the release check and the GitHub status reader in the service worker)`);
 }
 
 if (errors.length) { console.error(errors.join('\n')); process.exit(1); }

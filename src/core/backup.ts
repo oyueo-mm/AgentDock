@@ -113,6 +113,7 @@ function cleanLinks(raw: unknown): Record<string, ProjectLinks> {
       const u = isObj(c) && typeof c.url === 'string' ? safeUrl(c.url) : null;
       if (u) l.custom.push({ label: str((c as Record<string, unknown>).label, 60) || '링크', url: u });
     }
+    if (v.watchGithub === true && l.github) l.watchGithub = true;
     out[key] = l;
   }
   return out;
