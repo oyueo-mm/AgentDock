@@ -1,3 +1,4 @@
+import { initOverridesUi } from './overrides-ui';
 import { pickForTiling, tile } from './tile';
 import { STATE_LABEL_KO } from '../core/reducer';
 import { initDataUi } from './data-ui';
@@ -354,6 +355,7 @@ async function init() {
   await initIdeaDockUi();
   initSnapPromptUi();
   await initDataUi();
+  await initOverridesUi();
   await load();
   // Opening the panel also checks the extension folder for files replaced by the updater tool.
   void send({ type: 'panel:local-update' }).catch(() => {});
@@ -389,5 +391,6 @@ async function init() {
   $('reportMissed').onclick = () => void report('missed');
   chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') void load(); });
   setInterval(() => void load(), 30_000); // keep "n분 전" fresh
+  document.body.dataset.ready = '1'; // all handlers attached (used by tests)
 }
 void init();

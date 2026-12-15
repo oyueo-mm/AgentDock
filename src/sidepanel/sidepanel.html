@@ -153,6 +153,13 @@
     <p class="muted">대화 내용은 포함되지 않습니다. 감지가 이상하면 아래 내용을 복사해 전달해 주세요.</p>
     <button id="copyDiag">진단 정보 복사</button>
     <pre id="diag"></pre>
+    <h4>감지 문구 추가</h4>
+    <p class="muted">claude.ai 화면 문구가 바뀌어 감지가 안 될 때, 버튼이나 사이드바에 보이는 문구를 그대로 추가합니다. 기본 규칙은 그대로 두고 더하기만 하며, 정규식은 쓰지 않습니다. 이 PC에만 저장됩니다.</p>
+    <div class="row"><select id="ovKind" aria-label="문구 종류"></select><input id="ovPhrase" maxlength="40" placeholder="화면에 보이는 문구" aria-label="추가할 문구" /><button id="ovAdd">추가</button></div>
+    <p id="ovMsg" class="muted" role="status"></p>
+    <p id="ovEmpty" class="muted">추가한 문구가 없습니다.</p>
+    <ul id="ovList" class="history"></ul>
+    <button id="ovClear" class="ghost" hidden>추가 문구 모두 지우기</button>
   </details>
   <p class="version muted"><span id="version"></span> · <span id="updateStatus"></span> <button id="checkUpdate" class="ghost">업데이트 확인</button> <button id="openAnalytics" class="ghost">생산성 분석</button></p>
 </main>

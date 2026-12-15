@@ -1,4 +1,5 @@
 import type { SessionState } from '../../core/types';
+import { buttonRegex, type LabelOverrides } from '../../core/label-overrides';
 
 /**
  * DOM rules for Claude Code web. These are HEURISTICS written without access to
@@ -49,6 +50,20 @@ export const CLAUDE_CODE_WEB_RULES: DomRule[] = [
     visible: true,
   },
 ];
+
+/**
+ * Built-in rules plus the user's added button labels, as separate rules ("custom-…") so the
+ * diagnostics show which one matched. Built-in rules are never changed or removed.
+ */
+export function rulesWithOverrides(o: LabelOverrides | null | undefined): DomRule[] {
+  if (!o) return CLAUDE_CODE_WEB_RULES;
+  const extra: DomRule[] = [];
+  const stop = buttonRegex(o.stop);
+  if (stop) extra.push({ id: 'custom-stop', state: 'working', selector: 'button, [role="button"]', label: stop, visible: true });
+  const appr = buttonRegex(o.approval);
+  if (appr) extra.push({ id: 'custom-approval', state: 'needs_approval', selector: 'button, [role="button"]', label: appr, visible: true });
+  return extra.length ? [...CLAUDE_CODE_WEB_RULES, ...extra] : CLAUDE_CODE_WEB_RULES;
+}
 
 /** Priority when several rules match at once. Lower index wins. */
 export const STATE_PRIORITY: SessionState[] = ['needs_approval', 'needs_input', 'limit_reached', 'error', 'working'];
