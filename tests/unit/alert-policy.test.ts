@@ -105,3 +105,13 @@ describe('v0.14.0 project groups', () => {
     expect(cycleGroupMode({ ...s, alertModes: m2 }, '업무')).toEqual({});
   });
 });
+
+describe('v0.14.0 group order', () => {
+  it('a group holding the most urgent session comes before ungrouped ones', () => {
+    const A = 'claude-code-web:/code/project/a';
+    const s = { ...DEFAULT_SETTINGS, projectGroups: { [A]: 'Z묶음' } };
+    // Input is already priority-sorted (approval first).
+    const g = groupSessions(s, [{ sessionKey: A }, { sessionKey: 'claude-code-web:session_x' }]);
+    expect(g.map((x) => x.group)).toEqual(['Z묶음', null]);
+  });
+});

@@ -36,6 +36,7 @@ export function nextMode(m: AlertMode): AlertMode {
 }
 
 export const RENOTIFY_MAX_LIMIT = 10;
+export const FOCUS_MAX = 500;
 /** Marks an alert whose reminders are finished (resolved or read); larger than any allowed maximum. */
 export const RENOTIFY_DONE = 1000;
 
@@ -66,10 +67,13 @@ export function displayLabel(settings: Pick<Settings, 'projectNames'>, sessionKe
 
 export function toggleFocus(settings: Settings, projectKey: string): string[] {
   const keys = settings.focusKeys ?? [];
-  return keys.includes(projectKey) ? keys.filter((k) => k !== projectKey) : [...keys, projectKey].slice(0, 50);
+  return keys.includes(projectKey) ? keys.filter((k) => k !== projectKey) : [...keys, projectKey].slice(0, FOCUS_MAX);
 }
 
-/** Group the given sessions by their project's group; ungrouped first, then groups by name. */
+/**
+ * Group the given sessions by their project's group. Groups keep the order of their first session,
+ * so with a priority-sorted input the group holding the most urgent session comes first.
+ */
 export function groupSessions<T extends { sessionKey: string }>(settings: Pick<Settings, 'projectGroups'>, sessions: T[]): Array<{ group: string | null; items: T[] }> {
   const groups = settings.projectGroups ?? {};
   const by = new Map<string | null, T[]>();
@@ -77,8 +81,7 @@ export function groupSessions<T extends { sessionKey: string }>(settings: Pick<S
     const g = groups[projectKeyOf(s.sessionKey)] || null;
     by.set(g, [...(by.get(g) ?? []), s]);
   }
-  const names = [...by.keys()].filter((g): g is string => g !== null).sort((a, b) => a.localeCompare(b));
-  return [...(by.has(null) ? [{ group: null, items: by.get(null)! }] : []), ...names.map((g) => ({ group: g, items: by.get(g)! }))];
+  return [...by.entries()].map(([group, items]) => ({ group, items }));
 }
 
 /** Project keys in a group (from the settings, whether or not their sessions are open). */
@@ -91,7 +94,7 @@ export function toggleGroupFocus(settings: Settings, group: string): string[] {
   const members = groupMembers(settings, group);
   const keys = settings.focusKeys ?? [];
   const all = members.length > 0 && members.every((k) => keys.includes(k));
-  return all ? keys.filter((k) => !members.includes(k)) : [...new Set([...keys, ...members])].slice(0, 50);
+  return all ? keys.filter((k) => !members.includes(k)) : [...new Set([...keys, ...members])].slice(0, FOCUS_MAX);
 }
 
 /** 🔔 on a group: every member moves to the next mode after the first member's current one. */

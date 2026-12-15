@@ -86,7 +86,7 @@ function cleanSettings(raw: unknown): Partial<Settings> {
     else if (k === 'alertModes' && isObj(v)) {
       out.alertModes = Object.fromEntries(Object.entries(v).filter(([, m]) => m === 'all' || m === 'attention' || m === 'off').slice(0, 1000)) as Settings['alertModes'];
     } else if (k === 'focusKeys' && Array.isArray(v)) {
-      out.focusKeys = [...new Set(v.filter((x): x is string => typeof x === 'string' && isKey(x)))].slice(0, 50);
+      out.focusKeys = [...new Set(v.filter((x): x is string => typeof x === 'string' && isKey(x)))].slice(0, 500);
     } else if (k === 'projectGroups' && isObj(v)) {
       out.projectGroups = Object.fromEntries(Object.entries(v).filter(([key]) => isKey(key)).map(([key, n]) => [key, cleanName(n)] as const).filter(([, n]) => n).slice(0, 1000));
     } else if (k === 'projectNames' && isObj(v)) {

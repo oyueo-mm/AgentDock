@@ -44,7 +44,12 @@ function renderSessions(sessions: SessionRecord[]) {
 }
 
 const COLLAPSED_KEY = 'ad.collapsedGroups';
-const collapsed = new Set<string>(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[]);
+const collapsed = new Set<string>((() => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+})());
 const ATTN: SessionRecord['state'][] = ['needs_approval', 'needs_input', 'error', 'limit_reached'];
 
 /** Session rows, under collapsible group headers when the user made groups. */
@@ -64,7 +69,8 @@ function groupHeader(group: string, items: SessionRecord[]): HTMLLIElement {
   li.setAttribute('aria-expanded', String(!isCollapsed));
   const name = document.createElement('div');
   name.className = 'label';
-  const attn = items.filter((s) => ATTN.includes(s.state)).length;
+  // Waiting/error states, plus completions the user hasn't opened yet.
+  const attn = items.filter((s) => ATTN.includes(s.state) || (s.state === 'completed' && !s.acknowledged)).length;
   // A collapsed group still says when something inside needs the user.
   name.textContent = `${isCollapsed ? '▸' : '▾'} ${group} (${items.length})${attn ? ` · 확인 필요 ${attn}` : ''}`;
   const caret = document.createElement('span');
@@ -83,13 +89,15 @@ function groupHeader(group: string, items: SessionRecord[]): HTMLLIElement {
   modeBtn.onclick = (e) => { e.stopPropagation(); settings = { ...settings, alertModes: cycleGroupMode(settings, group) }; void chrome.storage.local.set({ settings }); };
   li.append(caret, name, focusBtn, modeBtn);
   li.tabIndex = 0;
+  li.setAttribute('role', 'button');
   const toggle = () => {
     if (collapsed.has(group)) collapsed.delete(group); else collapsed.add(group);
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
     void load();
   };
   li.onclick = toggle;
-  li.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+  // Only the header itself: Enter/Space on its ★/🔔 buttons must press those buttons.
+  li.onkeydown = (e) => { if (e.target === li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } };
   return li;
 }
 
@@ -101,7 +109,6 @@ function renderGroupNames() {
 }
 
 function sessionRow(s: SessionRecord): HTMLLIElement {
-  {
     const li = document.createElement('li');
     li.className = `s-${s.state}${s.acknowledged ? '' : ' unack'}`;
     li.dataset.key = s.sessionKey;
@@ -172,7 +179,6 @@ function sessionRow(s: SessionRecord): HTMLLIElement {
     li.append(dot, body, focusBtn, renameBtn, groupBtn, modeBtn, forget);
     li.onclick = () => void send({ type: 'panel:focus', sessionKey: s.sessionKey });
     return li;
-  }
 }
 
 /** Inline rename: Enter saves, Esc cancels, empty restores the detected name. */
