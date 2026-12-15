@@ -14,6 +14,8 @@ export interface PersistedState {
   heartbeats: Record<string, number>;
   lastAlertAt: Record<string, number>;
   lastAlertKey?: Record<string, string>;
+  /** v0.11.0: alerts stopped under the old fixed limit (count 5) were moved to RENOTIFY_DONE. */
+  renotifyMigrated?: boolean;
   usage?: UsageSnapshot;
   /** Per project/session sidebar signal generations (alert identity across tabs, reloads and updates). */
   projectSignals?: Record<string, ProjectSignalState>;
@@ -66,7 +68,7 @@ export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | 
 }
 
 export function mergeSettings(p?: Partial<Settings>): Settings {
-  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) } };
+  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) }, focusKeys: Array.isArray(p?.focusKeys) ? [...p.focusKeys] : [], projectNames: { ...(p?.projectNames ?? {}) } };
 }
 
 export async function getSettings(): Promise<Settings> {

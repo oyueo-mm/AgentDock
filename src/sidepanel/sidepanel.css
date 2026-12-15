@@ -70,3 +70,11 @@ label.file input[type=file] { font-size: 11px; max-width: 100%; }
 .history .why { font-size: 11px; color: var(--muted); }
 .history .report { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .history .report button { font-size: 11px; padding: 1px 4px; }
+/* v0.11.0: focus mode (★), rename (✎). Opacity (not visibility) keeps them reachable by keyboard. */
+.sessions li { grid-template-columns: 10px 1fr auto auto auto auto; }
+.focus, .rename { padding: 0 5px; font-size: 12px; opacity: 0; }
+.focus.on { opacity: 1; color: var(--attention); }
+.sessions li:hover .focus, .sessions li:hover .rename, .focus:focus-visible, .rename:focus-visible { opacity: 1; }
+.rename-input { width: 100%; font: inherit; }
+.focusbar { background: #fef7e0; color: #7a4f01; padding: 5px 10px; font-size: 12px; margin: 0 0 6px; }
+@media (prefers-color-scheme: dark) { .focusbar { background: #3b2f10; color: #fdd663; } }

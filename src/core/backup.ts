@@ -3,6 +3,7 @@
  * Runtime detection state (sessions, alert history, project signals) is not included: it is
  * rebuilt from the open tabs and would only replay old events.
  */
+import { cleanName } from './alert-policy';
 import { DEFAULT_SETTINGS, type Settings } from './types';
 import { safeUrl, type ProjectLinks, type QueueItem } from './workspace';
 
@@ -62,10 +63,11 @@ export function claudeUrl(raw: unknown): string | null {
 
 /** Sensible ranges, so a crafted file can't e.g. switch completion detection off with a huge delay. */
 const NUM_RANGE: Record<string, [number, number]> = {
-  volume: [0, 1], renotifyMinutes: [0, 60], minWorkingMsForCompletion: [0, 120_000], completionConfirmMs: [0, 30_000],
+  volume: [0, 1], renotifyMinutes: [0, 60], renotifyMax: [1, 10], minWorkingMsForCompletion: [0, 120_000], completionConfirmMs: [0, 30_000],
 };
 const str = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
 const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+const isKey = (x: string) => x.startsWith('claude-code-web:') && x.length <= 500;
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 
 /** Keep only known settings with the right types; anything else falls back to the current value. */
@@ -83,6 +85,10 @@ function cleanSettings(raw: unknown): Partial<Settings> {
     }
     else if (k === 'alertModes' && isObj(v)) {
       out.alertModes = Object.fromEntries(Object.entries(v).filter(([, m]) => m === 'all' || m === 'attention' || m === 'off').slice(0, 1000)) as Settings['alertModes'];
+    } else if (k === 'focusKeys' && Array.isArray(v)) {
+      out.focusKeys = [...new Set(v.filter((x): x is string => typeof x === 'string' && isKey(x)))].slice(0, 50);
+    } else if (k === 'projectNames' && isObj(v)) {
+      out.projectNames = Object.fromEntries(Object.entries(v).filter(([key]) => isKey(key)).map(([key, n]) => [key, cleanName(n)] as const).filter(([, n]) => n).slice(0, 1000));
     } else if (k === 'notifyOn' && isObj(v)) {
       out.notifyOn = { ...DEFAULT_SETTINGS.notifyOn };
       for (const s of Object.keys(DEFAULT_SETTINGS.notifyOn) as Array<keyof Settings['notifyOn']>) if (typeof v[s] === 'boolean') out.notifyOn[s] = v[s] as boolean;
@@ -202,8 +208,10 @@ export function planRestore(current: BackupData, b: BackupData, mode: 'merge' | 
   const settings: Partial<Settings> = { ...b.settings, ...current.settings };
   // Per-project alert modes merge per key (current wins), so the backup's other projects are kept.
   if (b.settings.alertModes || current.settings.alertModes) settings.alertModes = { ...(b.settings.alertModes ?? {}), ...(current.settings.alertModes ?? {}) };
+  if (b.settings.projectNames || current.settings.projectNames) settings.projectNames = { ...(b.settings.projectNames ?? {}), ...(current.settings.projectNames ?? {}) };
   const settingsAdded = Object.keys(b.settings).some((k) => !(k in current.settings))
-    || Object.keys(b.settings.alertModes ?? {}).some((k) => !(k in (current.settings.alertModes ?? {})));
+    || Object.keys(b.settings.alertModes ?? {}).some((k) => !(k in (current.settings.alertModes ?? {})))
+    || Object.keys(b.settings.projectNames ?? {}).some((k) => !(k in (current.settings.projectNames ?? {})));
   return {
     settings,
     queue: [...current.queue, ...added].slice(0, MAX_QUEUE),

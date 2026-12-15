@@ -1,4 +1,4 @@
-import { projectKeyOf } from '../core/alert-policy';
+import { displayLabel, projectKeyOf } from '../core/alert-policy';
 import { openSnapPrompt } from './snapprompt-ui';
 import { deleteImages, getImages, pruneImages } from './snap-store';
 import { STATE_LABEL_KO } from '../core/reducer';
@@ -28,6 +28,8 @@ export async function loadWorkspace(sessions: SessionRecord[], settings: Setting
   const r = await chrome.storage.local.get(['queue', 'links']);
   // While a queue save is in flight, memory is newer than what this read returned.
   const queue = savesInFlight ? data.queue : (r.queue as QueueItem[] | undefined) ?? [];
+  // User-chosen project names apply everywhere the panel names a project.
+  sessions = sessions.map((s) => ({ ...s, label: displayLabel(settings, s.sessionKey, s.label) }));
   data = { sessions, settings, queue, links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
   renderRecommendations();
   renderQueue();

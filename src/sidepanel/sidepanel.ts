@@ -1,8 +1,9 @@
+import { pickForTiling, tile } from './tile';
 import { STATE_LABEL_KO } from '../core/reducer';
 import { initDataUi } from './data-ui';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
-import { modeFor, nextMode, projectKeyOf, type AlertMode } from '../core/alert-policy';
+import { cleanName, displayLabel, modeFor, nextMode, projectKeyOf, RENOTIFY_DONE, toggleFocus, type AlertMode } from '../core/alert-policy';
 import { initIdeaDockUi } from './ideadock-ui';
 import { initSnapPromptUi } from './snapprompt-ui';
 import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
@@ -51,7 +52,8 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
     const body = document.createElement('div');
     const label = document.createElement('div');
     label.className = 'label';
-    label.textContent = s.label;
+    label.textContent = displayLabel(settings, s.sessionKey, s.label);
+    if (label.textContent !== s.label) label.title = `감지된 이름: ${s.label}`;
     const meta = document.createElement('div');
     meta.className = 'meta';
     meta.textContent = `${STATE_LABEL_KO[s.state]} · ${ago(s.stateSince)}${s.confidence === 'low' ? ' · 낮은 신뢰도' : ''}`;
@@ -79,10 +81,67 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
       settings = { ...settings, alertModes: modes };
       void chrome.storage.local.set({ settings });
     };
-    li.append(dot, body, modeBtn, forget);
+    const pk = projectKeyOf(s.sessionKey);
+    const focused = (settings.focusKeys ?? []).includes(pk);
+    const focusBtn = document.createElement('button');
+    focusBtn.className = `focus ghost${focused ? ' on' : ''}`;
+    focusBtn.textContent = focused ? '★' : '☆';
+    focusBtn.title = focused ? '집중 프로젝트에서 빼기' : '집중 프로젝트로 지정 (지정한 프로젝트만 알림, 나머지는 기록만)';
+    focusBtn.setAttribute('aria-pressed', String(focused));
+    focusBtn.onclick = (e) => {
+      e.stopPropagation();
+      settings = { ...settings, focusKeys: toggleFocus(settings, pk) };
+      void chrome.storage.local.set({ settings });
+    };
+    const renameBtn = document.createElement('button');
+    renameBtn.className = 'rename ghost';
+    renameBtn.textContent = '✎';
+    renameBtn.title = '프로젝트 표시 이름 바꾸기';
+    renameBtn.onclick = (e) => { e.stopPropagation(); startRename(label, pk, s.label); };
+    li.append(dot, body, focusBtn, renameBtn, modeBtn, forget);
     li.onclick = () => void send({ type: 'panel:focus', sessionKey: s.sessionKey });
     ul.append(li);
   }
+}
+
+/** Inline rename: Enter saves, Esc cancels, empty restores the detected name. */
+function startRename(label: HTMLElement, projectKey: string, detected: string) {
+  const input = document.createElement('input');
+  input.className = 'rename-input';
+  input.maxLength = 60;
+  input.value = settings.projectNames?.[projectKey] ?? '';
+  input.placeholder = detected || '표시 이름';
+  input.setAttribute('aria-label', '프로젝트 표시 이름 (비우면 감지된 이름)');
+  input.onclick = (e) => e.stopPropagation();
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const names = { ...(settings.projectNames ?? {}) };
+      const v = cleanName(input.value);
+      if (v) names[projectKey] = v; else delete names[projectKey];
+      settings = { ...settings, projectNames: names };
+    }
+    input.replaceWith(label); // before saving: the list is not rebuilt while a rename box is open
+    // Saving re-renders via the storage change; a cancel redraws what was skipped meanwhile.
+    void (save ? chrome.storage.local.set({ settings }) : load());
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  };
+  input.onblur = () => finish(true);
+  label.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+function renderFocusBar() {
+  const n = (settings.focusKeys ?? []).length;
+  $('focusBar').hidden = n === 0;
+  $('focusText').textContent = `집중 모드: ★ 프로젝트 ${n}개만 알림 (나머지는 기록만)`;
 }
 
 /** One-click "this alert was wrong": records it locally and copies privacy-safe grounds. */
@@ -137,7 +196,7 @@ function renderHistory(state: PersistedState) {
   for (const a of [...state.alerts].reverse().slice(0, 30)) {
     const li = document.createElement('li');
     li.className = a.read ? '' : 'unread';
-    li.textContent = `${new Date(a.at).toLocaleTimeString()} · ${STATE_LABEL_KO[a.state]} · ${a.label}${a.renotifyCount && a.renotifyCount < 5 ? ` (재알림 ${a.renotifyCount})` : ''}`;
+    li.textContent = `${new Date(a.at).toLocaleTimeString()} · ${STATE_LABEL_KO[a.state]} · ${a.label}${a.renotifyCount && a.renotifyCount < RENOTIFY_DONE ? ` (재알림 ${a.renotifyCount})` : ''}`;
     // Why it fired (rule/signal only, no page text) and whether it was shown.
     const why = document.createElement('div');
     why.className = 'why';
@@ -156,6 +215,8 @@ function renderSettings() {
   ($('soundEnabled') as HTMLInputElement).checked = settings.soundEnabled;
   ($('volume') as HTMLInputElement).value = String(settings.volume);
   ($('renotifyMinutes') as HTMLInputElement).value = String(settings.renotifyMinutes);
+  ($('renotifyMax') as HTMLInputElement).value = String(settings.renotifyMax);
+  renderFocusBar();
   ($('doNotDisturb') as HTMLInputElement).checked = settings.doNotDisturb;
   ($('skipWhenViewing') as HTMLInputElement).checked = settings.skipWhenViewing;
   document.querySelectorAll<HTMLInputElement>('[data-notify]').forEach((el) => {
@@ -169,6 +230,7 @@ async function saveSettings() {
     soundEnabled: ($('soundEnabled') as HTMLInputElement).checked,
     volume: Number(($('volume') as HTMLInputElement).value),
     renotifyMinutes: Math.max(0, Number(($('renotifyMinutes') as HTMLInputElement).value) || 0),
+    renotifyMax: ((n) => (Number.isFinite(n) && ($('renotifyMax') as HTMLInputElement).value !== '' ? Math.min(10, Math.max(1, Math.round(n))) : 5))(Number(($('renotifyMax') as HTMLInputElement).value)),
     doNotDisturb: ($('doNotDisturb') as HTMLInputElement).checked,
     skipWhenViewing: ($('skipWhenViewing') as HTMLInputElement).checked,
     notifyOn: { ...settings.notifyOn },
@@ -183,10 +245,13 @@ async function load() {
   const r = await send<{ state: PersistedState; settings: Settings; diag: Record<string, DetectorDiagnostics> }>({ type: 'panel:get' });
   settings = r.settings;
   lastDiag = r.diag;
+  lastSessions = Object.values(r.state.sessions);
   await loadWorkspace(Object.values(r.state.sessions), r.settings);
-  renderSessions(Object.values(r.state.sessions));
+  // Don't rebuild the list under an open rename box (state changes arrive every few seconds).
+  if (!document.querySelector('.rename-input')) renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
   renderPause();
+  renderFocusBar();
   renderUpdate((await chrome.storage.local.get('update')).update as UpdateView | undefined);
   renderLocalUpdate((await chrome.storage.local.get('localUpdate')).localUpdate as LocalUpdateView | undefined);
   const usage = r.state.usage;
@@ -284,6 +349,7 @@ function renderLocalUpdate(s: LocalUpdateView | undefined) {
 function openAnalytics() { void chrome.tabs.create({ url: chrome.runtime.getURL('analytics/analytics.html') }); }
 
 let renderedSettings = false;
+let lastSessions: SessionRecord[] = [];
 async function init() {
   await initIdeaDockUi();
   initSnapPromptUi();
@@ -301,10 +367,14 @@ async function init() {
     $('pauseMenu').hidden = true;
     void chrome.storage.local.set({ settings });
   }));
+  $('tileTop').onclick = () => void tile(pickForTiling(lastSessions)).then((m) => { $('wsMsg').textContent = m; });
+  $('focusOff').onclick = () => { settings = { ...settings, focusKeys: [] }; void chrome.storage.local.set({ settings }); };
   $('resume').onclick = () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); };
   initWorkspaceUi(() => [
     { id: 'pause30', title: '알림 30분 일시 중지', run: () => { settings = { ...settings, pausedUntil: Date.now() + 30 * 60_000 }; void chrome.storage.local.set({ settings }); } },
     { id: 'resume', title: '알림 다시 켜기', run: () => { settings = { ...settings, pausedUntil: 0 }; void chrome.storage.local.set({ settings }); } },
+    { id: 'tile', title: '열린 프로젝트 나란히 보기 (최대 4개)', run: () => void tile(pickForTiling(lastSessions)).then((m) => { ($('dataBox') as HTMLDetailsElement).open = true; $('wsMsg').textContent = m; }) },
+    { id: 'focusoff', title: '집중 모드 끄기 (모든 프로젝트 알림)', run: () => { settings = { ...settings, focusKeys: [] }; void chrome.storage.local.set({ settings }); } },
     { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(load) },
     { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },
     { id: 'analytics', title: '생산성 분석 열기', run: openAnalytics },

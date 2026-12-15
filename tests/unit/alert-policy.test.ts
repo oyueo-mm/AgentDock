@@ -37,3 +37,44 @@ describe('soundDecision (no overlapping sounds)', () => {
   it('a more urgent sound replaces the current one', () => expect(soundDecision({ kind: 'completed', at: 0 }, 'attention', 300)).toBe('replace'));
   it('plays again after the window', () => expect(soundDecision({ kind: 'attention', at: 0 }, 'completed', 1200)).toBe('play'));
 });
+
+import { cleanName, displayLabel, renotifyLimit, toggleFocus } from '../../src/core/alert-policy';
+
+describe('v0.11.0 focus mode, names, renotify limit', () => {
+  const P = 'claude-code-web:/code/project/p1';
+  const Q = 'claude-code-web:/code/project/p2';
+  const base = { ...DEFAULT_SETTINGS };
+  it('focus mode: only focused projects (and their threads) alert; others are still recorded', () => {
+    const s = { ...base, focusKeys: [P] };
+    expect(deliveryFor(s, `${P}?thread=t1`, 'needs_approval', 0).system).toBe(true);
+    const other = deliveryFor(s, Q, 'needs_approval', 0);
+    expect(other).toMatchObject({ record: true, system: false, sound: false, reason: 'unfocused' });
+    expect(deliveryFor(base, Q, 'needs_approval', 0).system).toBe(true);
+  });
+  it('muted beats focus; focus does not unmute', () => {
+    expect(deliveryFor({ ...base, focusKeys: [P], alertModes: { [P]: 'off' } }, P, 'completed', 0).reason).toBe('muted');
+  });
+  it('toggleFocus adds and removes', () => {
+    const on = toggleFocus(base, P);
+    expect(on).toEqual([P]);
+    expect(toggleFocus({ ...base, focusKeys: on }, P)).toEqual([]);
+  });
+  it('displayLabel: own name, project name before thread title, else detected', () => {
+    const s = { projectNames: { [P]: '결제 서비스' } };
+    expect(displayLabel(s, P, 'p1 repo')).toBe('결제 서비스');
+    expect(displayLabel(s, `${P}?thread=t1`, '로그인 버그')).toBe('결제 서비스 · 로그인 버그');
+    expect(displayLabel(s, Q, 'p2')).toBe('p2');
+    expect(displayLabel({ projectNames: undefined as never }, Q, 'p2')).toBe('p2');
+  });
+  it('cleanName strips control chars and bounds length', () => {
+    expect(cleanName('  a\nb\tc  ')).toBe('a b c');
+    expect(cleanName('x'.repeat(100))).toHaveLength(60);
+    expect(cleanName(5)).toBe('');
+  });
+  it('renotifyLimit clamps to 1..10', () => {
+    expect(renotifyLimit({ ...base, renotifyMax: 0 })).toBe(1);
+    expect(renotifyLimit({ ...base, renotifyMax: 99 })).toBe(10);
+    expect(renotifyLimit({ ...base, renotifyMax: NaN })).toBe(5);
+    expect(renotifyLimit(base)).toBe(5);
+  });
+});
