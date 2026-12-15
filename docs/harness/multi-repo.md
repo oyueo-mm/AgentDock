@@ -39,6 +39,14 @@ node dist/harness-install.mjs --target ../YachtLab --repo <owner>/YachtLab \
 | MJU Find | 미설치 | – | – | – |
 | SnapPrompt | 미설치 | – | – | – |
 
+### 공유 예산 강제 제어 (설계·가상 검증 완료, 실제 연결은 두 번째 저장소 활성화 때)
+- `.harness/fleet.json`: `{ "version": 1, "accountDailyBudget": 4, "repos": [{ "repo": "owner/a" }, { "repo": "owner/b", "maxShare": 1 }] }` — 사용자 PR로만 변경. 계정 예산 상한 8.
+- 각 저장소의 plan 단계가 `collect --fleet .harness/fleet.json`으로 목록의 모든 저장소에서 최근 24시간 AI 실행(선점·수정·리뷰)을 읽기 전용으로 센다.
+- `fleetGate`: 목록에 없음, 한 저장소라도 못 읽음, 파일 오류 → 실행 안 함(fail closed). 합계 ≥ 예산 또는 저장소 몫(`maxShare`) 소진 → 실행 안 함. 검증 끝난 병합은 AI를 쓰지 않으므로 계속한다.
+- 게이트는 거부만 한다. 예산이나 한도를 스스로 늘리지 않는다.
+- 가상 검증: 저장소 둘(각 하루 4회)이 예산 4를 나눠 쓰는 시뮬레이션에서 게이트 없으면 하루 4회 초과, 있으면 정확히 4회, 병합은 계속(`tests/fleet-budget.test.ts`).
+- 연결 시 할 일: 두 저장소 workflow의 collect에 `--fleet` 추가, 각 저장소에 같은 fleet.json. 모든 저장소가 같은 `branchPrefix`를 써야 한다.
+
 ## 4. 저장소 하나 켜는 순서 (각 단계 사용자 승인)
 1. 설치 도구 실행 → PR(꺼진 상태) → 그 저장소 CI 통과 후 병합. Dry Run 요약 확인.
 2. 그 저장소용 예약 작업 생성(API 트리거만, 그 저장소만 연결), Secrets 등록.

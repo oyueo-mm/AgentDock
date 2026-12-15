@@ -85,6 +85,15 @@ describe('workflows', () => {
     expect(guard).toMatch(/harness-cli\.mjs scope /);
   });
 
+  it('status summary is published only to the harness-status branch and can never block planning', () => {
+    const job = dispatch.slice(dispatch.indexOf('\n  status:'));
+    expect(job).toContain('branch=harness-status');
+    expect(job).toContain('continue-on-error: true');
+    expect(job).not.toMatch(/ref=main|branch=main|heads\/main/);
+    expect(job).not.toContain('secrets.');
+    expect(dispatch).toContain('--status status.json');
+  });
+
   it('dispatch and merge re-check the approval right before acting; experiment end is recorded', () => {
     expect(dispatch.match(/name: Re-check approval right before acting/g)).toHaveLength(2);
     expect(dispatch.match(/\.enabled == true and \.mode == "live"/g)).toHaveLength(2);

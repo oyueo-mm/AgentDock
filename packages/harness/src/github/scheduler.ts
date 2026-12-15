@@ -315,6 +315,9 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts, e
   if (dispatchesLast24h >= cfg.maxDispatchPerDay) {
     return result({ action: 'none', reason: `daily dispatch cap ${cfg.maxDispatchPerDay} reached` });
   }
+  if (facts.fleet && !facts.fleet.allow) {
+    return result({ action: 'none', reason: `shared account budget: ${facts.fleet.reason}` });
+  }
 
   // Finish what is open before starting anything new.
   const fix = statuses.find((s) => s.state === 'needs_fix');

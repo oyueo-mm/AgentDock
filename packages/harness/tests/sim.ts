@@ -122,7 +122,7 @@ export class SimWorld {
       const pr = this.facts.pulls.find((p) => p.number === d.pr)!;
       if (pr.commits.at(-1)!.sha !== d.headSha) throw new Error('sha guard: head moved');
       if (this.scripts[d.taskId]!.mergeFails) pr.commits.at(-1)!.mergeFailedAt = this.iso();
-      else Object.assign(pr, { state: 'closed', merged: true });
+      else Object.assign(pr, { state: 'closed', merged: true, mergedAt: this.iso(), closedAt: this.iso() });
     }
     const s = r.experiment;
     if (s && ['expired', 'exhausted', 'goal_reached'].includes(s.state) && s.id && !this.ended.includes(s.id)) {

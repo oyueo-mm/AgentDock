@@ -38,6 +38,7 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
     number: number;
     state: 'open' | 'closed';
     merged_at: string | null;
+    closed_at?: string | null;
     created_at: string;
     head: { ref: string; repo: { full_name: string } | null };
   };
@@ -61,7 +62,7 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
           if (fb.length < 100) break;
         }
       }
-      pulls.push({ number: p.number, state: p.state, merged: p.merged_at !== null, headRef: p.head.ref, sameRepo, createdAt: p.created_at, commits, ...(files ? { files } : {}) });
+      pulls.push({ number: p.number, state: p.state, merged: p.merged_at !== null, headRef: p.head.ref, sameRepo, createdAt: p.created_at, mergedAt: p.merged_at, closedAt: p.closed_at ?? null, commits, ...(files ? { files } : {}) });
     }
     if (batch.length < 100) break;
   }
