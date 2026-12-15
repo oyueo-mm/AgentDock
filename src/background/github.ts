@@ -1,6 +1,6 @@
 import { deliveryFor } from '../core/alert-policy';
 import {
-  afterResponse, canCall, dueKinds, extract, freshBudget, GH_API, GH_ORIGIN_PERMISSION, MAX_REPOS, newFailure, NOT_FOUND_RETRY_MS,
+  afterResponse, appendEvents, canCall, dueKinds, githubEvents, extract, freshBudget, GH_API, GH_ORIGIN_PERMISSION, MAX_REPOS, newFailure, NOT_FOUND_RETRY_MS,
   parseRepo, pathFor, repoId, type GithubStore, type RepoCache, type RepoRef,
 } from '../core/github';
 import type { ProjectLinks } from '../core/workspace';
@@ -59,19 +59,26 @@ async function poll(force: boolean) {
   // Forget repositories no longer watched (nothing is kept about them).
   for (const id of Object.keys(store.repos)) if (!watched.some((w) => w.id === id)) delete store.repos[id];
   const failures: Array<{ projects: string[]; url?: string; repo: string }> = [];
-  outer: for (const w of watched) {
+  // Rotate the starting repository so a tight call budget is shared fairly across polls.
+  const start = watched.length ? (store.rotate ?? 0) % watched.length : 0;
+  store.rotate = start + 1;
+  const order = [...watched.slice(start), ...watched.slice(0, start)];
+  let stop = false;
+  for (const w of order) {
+    if (stop) break;
     const cache: RepoCache = store.repos[w.id] ?? { data: {}, etags: {}, fetchedAt: {} };
     const before = structuredClone(cache.data);
     let kinds = dueKinds(cache, Date.now());
     if (force && !(cache.pausedUntil && Date.now() < cache.pausedUntil)) kinds = [...new Set([...kinds, 'pulls', 'runs'] as const)];
     for (const kind of kinds) {
       const now = Date.now();
-      if (!canCall(store.budget, now)) break outer;
+      if (!canCall(store.budget, now)) { stop = true; break; }
       let status = 0;
       let remaining: number | null = null;
       let reset: number | null = null;
       try {
-        const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
+        // The harness summary file is read as its raw JSON (no base64 wrapper).
+        const headers: Record<string, string> = { Accept: kind === 'hstatus' ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' };
         const tag = cache.etags[kind];
         if (tag) headers['If-None-Match'] = tag;
         const res = await fetch(ghUrl(pathFor(kind, w.ref, cache.data.defaultBranch)), { method: 'GET', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', headers });
@@ -81,15 +88,33 @@ async function poll(force: boolean) {
         if (!Number.isFinite(remaining)) remaining = null;
         if (!Number.isFinite(reset)) reset = null;
         if (status === 200) {
-          Object.assign(cache.data, extract(kind, await res.json()));
-          const et = res.headers.get('etag');
-          if (et && et.length < 200) cache.etags[kind] = et;
+          // A bad body (too big, not JSON) is this file's problem, not the network's: record it and move on
+          // without backing off, so one broken file in a linked repository can't stop the other checks.
+          const cap = kind === 'hstatus' ? 256_000 : 2_000_000;
+          let parsed: unknown;
+          try {
+            if (Number(res.headers.get('content-length') ?? 0) > cap) throw new Error('too large');
+            const body = await res.text();
+            if (body.length > cap) throw new Error('too large');
+            parsed = JSON.parse(body);
+          } catch {
+            parsed = undefined;
+            void res.body?.cancel().catch(() => {});
+          }
           cache.fetchedAt[kind] = now;
-          cache.error = undefined;
+          if (parsed === undefined) {
+            cache.error = `bad response (${kind})`;
+            if (kind === 'hstatus') cache.data.hstatus = null;
+          } else {
+            Object.assign(cache.data, extract(kind, parsed));
+            const et = res.headers.get('etag');
+            if (et && et.length < 200) cache.etags[kind] = et;
+            cache.error = undefined;
+          }
         } else if (status === 304) {
           cache.fetchedAt[kind] = now; // unchanged; unauthenticated 304s still count against the limit
-        } else if (status === 404 && kind === 'harness') {
-          cache.data.harness = null; // no harness folder: normal, not a missing repository
+        } else if (status === 404 && (kind === 'harness' || kind === 'hstatus')) {
+          cache.data[kind] = null; // no harness folder / summary: normal, not a missing repository
           cache.fetchedAt[kind] = now;
         } else if (status === 404 || status === 451) {
           // Private, missing or blocked: we never authenticate, so stop asking for a day.
@@ -106,9 +131,10 @@ async function poll(force: boolean) {
       }
       store.budget = afterResponse(store.budget, now, status, remaining, reset);
       if (cache.data.private) { cache.pausedUntil = now + NOT_FOUND_RETRY_MS; cache.data = { private: true }; cache.etags = {}; }
-      if (status === 0 || status === 403 || status === 429 || status >= 500) { store.repos[w.id] = cache; break outer; }
+      if (status === 0 || status === 403 || status === 429 || status >= 500) { stop = true; break; }
       if (cache.error === 'not-found' || cache.data.private) break;
     }
+    cache.events = appendEvents(cache.events, githubEvents(before, cache.data, Date.now()));
     store.repos[w.id] = cache;
     if (newFailure(before, cache.data)) failures.push({ projects: w.projects, url: cache.data.ci?.url, repo: `${w.ref.owner}/${w.ref.repo}` });
   }

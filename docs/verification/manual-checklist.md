@@ -91,3 +91,6 @@
 ## O. v0.16.2 업데이트 도구 출처 증명 (Windows, 한 번만)
 - [ ] 새 `agentdock-updater.zip`을 풀어 `node agentdock-update.mjs setup` 다시 실행(예약 작업이 새 도구를 쓰도록). gh가 없으면 설치 제안에 yes 또는 `winget install --id GitHub.cli -e`
 - [ ] `node agentdock-update.mjs verify`가 "출처 증명 확인"을 출력
+
+## P. v0.17.0 통합 대시보드 (자동화로 못 하는 것만)
+- [ ] GitHub 상태를 켠 프로젝트에서 대시보드에 "GitHub 추론" 줄과 타임라인 항목이 보임(권한 창은 headless 불가)

@@ -48,9 +48,13 @@ describe('github: budget and backoff', () => {
   });
   it('due kinds: repo first, fast every 15 min, slow every 2 h, paused repos none', () => {
     expect(dueKinds(undefined, NOW)).toEqual(['repo', 'pulls', 'runs', 'release', 'deploy', 'harness']);
-    const c: RepoCache = { data: {}, etags: {}, fetchedAt: { repo: NOW, pulls: NOW - 16 * 60_000, runs: NOW, release: NOW, deploy: NOW, harness: NOW } };
+    const c: RepoCache = { data: {}, etags: {}, fetchedAt: { repo: NOW, pulls: NOW - 16 * 60_000, runs: NOW, release: NOW, deploy: NOW, harness: NOW, hstatus: NOW } };
     expect(dueKinds(c, NOW)).toEqual(['pulls']);
     expect(dueKinds({ ...c, pausedUntil: NOW + 1 }, NOW)).toEqual([]);
+    // The harness summary is looked for only where a .harness folder exists; a missing one every 2 h.
+    const withHarness: RepoCache = { ...c, data: { harness: { stopped: false, experiment: false }, hstatus: null }, fetchedAt: { ...c.fetchedAt, pulls: NOW, hstatus: NOW - 20 * 60_000 } };
+    expect(dueKinds(withHarness, NOW)).toEqual([]);
+    expect(dueKinds({ ...withHarness, data: { ...withHarness.data, hstatus: undefined } }, NOW)).toEqual(['hstatus']);
   });
 });
 

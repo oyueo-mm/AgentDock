@@ -508,6 +508,7 @@ function renderLocalUpdate(s: LocalUpdateView | undefined) {
   box.hidden = true;
 }
 
+function openDashboard() { void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/dashboard.html') }); }
 function openAnalytics() { void chrome.tabs.create({ url: chrome.runtime.getURL('analytics/analytics.html') }); }
 
 let renderedSettings = false;
@@ -550,12 +551,14 @@ async function init() {
     { id: 'focusoff', title: '집중 모드 끄기 (모든 프로젝트 알림)', run: () => { settings = { ...settings, focusKeys: [] }; void chrome.storage.local.set({ settings }); } },
     { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(requestLoad) },
     { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(requestLoad) },
+    { id: 'dashboard', title: '통합 대시보드 열기 (Claude·GitHub·하네스·타임라인)', run: openDashboard },
     { id: 'analytics', title: '생산성 분석 열기', run: openAnalytics },
     { id: 'queue', title: '지시문 대기열 열기', run: () => { ($('queueBox') as HTMLDetailsElement).open = true; $('qText').focus(); } },
     { id: 'links', title: '프로젝트 링크 설정', run: () => { ($('linksBox') as HTMLDetailsElement).open = true; } },
     { id: 'ideadock', title: 'IdeaDock 아이디어 가져오기', run: () => { ($('ideaBox') as HTMLDetailsElement).open = true; } },
   ]);
   $('openAnalytics').onclick = openAnalytics;
+  $('openDashboard').onclick = openDashboard;
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(requestLoad); };
   $('theme').addEventListener('change', () => void saveSettings().then(applyAppearance));
   $('compactBtn').onclick = () => {
