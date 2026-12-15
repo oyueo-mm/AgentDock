@@ -1,6 +1,6 @@
 {
   "name": "agentdock",
-  "version": "0.16.1",
+  "version": "0.16.2",
   "private": true,
   "description": "Browser extension that watches Claude Code web sessions and alerts on completion / approval requests.",
   "type": "module",

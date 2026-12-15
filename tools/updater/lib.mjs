@@ -211,3 +211,60 @@ export function validateManifest(newM, { expectVersion, installed }) {
 export function treeHash(files) {
   return sha256(Buffer.from(files.map((f) => `${f.path}:${sha256(f.data)}`).sort().join('\n')));
 }
+
+// ---------- build provenance (user-approved 2026-12-15) ----------
+// Each release zip carries a GitHub artifact attestation (Sigstore, keyless) made by release.yml.
+// The bundle is read from GitHub's public attestations API (no token) and checked with GitHub's own
+// verifier (`gh attestation verify --bundle`); the result must also name exactly this repository,
+// this workflow, a GitHub-hosted runner and main or the release tag. Anything else = not installed.
+export const PROVENANCE = {
+  repoUri: `https://github.com/${REPO}`,
+  /** GitHub's numeric id: a deleted and re-created repository of the same name gets a new one. */
+  repoId: '1494239090',
+  workflowPath: '.github/workflows/release.yml',
+  signerWorkflow: `${REPO}/.github/workflows/release.yml`,
+  issuer: 'https://token.actions.githubusercontent.com',
+  minGh: '2.60.0',
+};
+export const attestationsUrl = (hex, api = 'https://api.github.com') => `${api}/repos/${REPO}/attestations/sha256:${hex}`;
+
+/** Bundles from the attestations API response (at most 10; unknown shapes give none). */
+export function bundlesFrom(body) {
+  const list = body && typeof body === 'object' && Array.isArray(body.attestations) ? body.attestations : [];
+  return list.filter((a) => a && typeof a === 'object' && (a.repository_id === undefined || String(a.repository_id) === PROVENANCE.repoId)).map((a) => a.bundle).filter((b) => b && typeof b === 'object').slice(0, 10);
+}
+
+/** gh's version line → whether it is new enough for offline bundle verification with our flags. */
+export function ghVersionOk(text) {
+  const m = /gh version (\d+)\.(\d+)\.(\d+)/.exec(String(text));
+  return !!m && compareVersions(`${m[1]}.${m[2]}.${m[3]}`, PROVENANCE.minGh) >= 0;
+}
+
+const lc = (x) => (typeof x === 'string' ? x.toLowerCase() : '');
+
+/**
+ * Checks `gh attestation verify --format json` output for one zip: some result must cover this
+ * exact SHA-256 and come from this repository's release workflow on a GitHub-hosted runner,
+ * built from main or from this version's tag.
+ */
+export function checkProvenance(results, { sha256: hex, version }) {
+  if (!Array.isArray(results) || !results.length) return { ok: false, reason: '검증 결과가 비어 있습니다' };
+  const why = new Set();
+  for (const r of results) {
+    const vr = r && r.verificationResult;
+    const cert = vr && vr.signature && vr.signature.certificate;
+    const subjects = vr && vr.statement && Array.isArray(vr.statement.subject) ? vr.statement.subject : [];
+    if (!cert) { why.add('인증서 정보 없음'); continue; }
+    if (!subjects.some((s) => s && s.digest && lc(s.digest.sha256) === hex)) { why.add('파일 해시가 증명과 다름'); continue; }
+    if (lc(cert.sourceRepositoryURI) !== lc(PROVENANCE.repoUri)) { why.add(`다른 저장소(${String(cert.sourceRepositoryURI).slice(0, 80)})`); continue; }
+    if (String(cert.sourceRepositoryIdentifier) !== PROVENANCE.repoId) { why.add('저장소 id가 다름'); continue; }
+    // Owner/repo are case-insensitive on GitHub; the workflow path is not.
+    const signer = typeof cert.buildSignerURI === 'string' ? cert.buildSignerURI : '';
+    if (!lc(signer).startsWith(`${lc(PROVENANCE.repoUri)}/`) || !signer.slice(PROVENANCE.repoUri.length).startsWith(`/${PROVENANCE.workflowPath}@`)) { why.add('다른 워크플로'); continue; }
+    if (cert.issuer !== PROVENANCE.issuer) { why.add('발급자가 GitHub Actions가 아님'); continue; }
+    if (cert.runnerEnvironment !== 'github-hosted') { why.add('GitHub 호스트 실행기가 아님'); continue; }
+    if (![`refs/heads/main`, `refs/tags/v${version}`].includes(cert.sourceRepositoryRef)) { why.add(`허용되지 않은 브랜치/태그(${String(cert.sourceRepositoryRef).slice(0, 60)})`); continue; }
+    return { ok: true, ref: cert.sourceRepositoryRef, run: typeof cert.runInvocationURI === 'string' ? cert.runInvocationURI.slice(0, 200) : undefined };
+  }
+  return { ok: false, reason: [...why].join(', ') || '일치하는 증명 없음' };
+}

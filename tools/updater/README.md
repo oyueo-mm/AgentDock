@@ -44,3 +44,6 @@ schtasks /Create /SC DAILY /ST 09:00 /TN "AgentDock Update" /TR "\"%LOCALAPPDATA
 - 받은 파일은 실행하지 않고 확장 폴더에만 씁니다. 실행은 Chrome이 확장을 로드할 때 합니다.
 
 종료 코드: 0 성공·최신, 1 실패(롤백됨), 2 사용법, 3 사용자 확인 필요, 4 검증 실패.
+
+## 빌드 출처 증명 (v0.16.2~)
+설치 전에 GitHub 공식 검증기 `gh attestation verify`로 이 저장소의 `release.yml`이 GitHub 실행기에서 main 또는 해당 버전 태그로 빌드한 파일인지 확인합니다. 증명 없음·검증 실패·GitHub CLI 없음(또는 2.60 미만)이면 설치하지 않습니다. GitHub CLI는 무료이고 로그인이 필요 없습니다: `winget install --id GitHub.cli -e`. 도구는 토큰 환경변수를 지우고 빈 gh 설정 폴더로 실행해 저장된 로그인도 쓰지 않습니다. 설치 없이 확인만: `node agentdock-update.mjs verify`.

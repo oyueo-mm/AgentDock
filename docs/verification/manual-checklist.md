@@ -87,3 +87,7 @@
 
 ## N. v0.16.1 릴리스 출처 증명 (선택, gh CLI가 있을 때만)
 - [ ] `gh attestation verify agentdock-0.16.1.zip --repo oyueo-mm/AgentDock` 가 성공
+
+## O. v0.16.2 업데이트 도구 출처 증명 (Windows, 한 번만)
+- [ ] 새 `agentdock-updater.zip`을 풀어 `node agentdock-update.mjs setup` 다시 실행(예약 작업이 새 도구를 쓰도록). gh가 없으면 설치 제안에 yes 또는 `winget install --id GitHub.cli -e`
+- [ ] `node agentdock-update.mjs verify`가 "출처 증명 확인"을 출력

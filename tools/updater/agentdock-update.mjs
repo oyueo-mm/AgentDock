@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  compareVersions, DOWNLOAD_ORIGINS, LIMITS, parseSums, permissionDiff, pickStableRelease, readZip,
-  RELEASES_API, treeHash, validateManifest, verifyDigest,
+  attestationsUrl, bundlesFrom, checkProvenance, compareVersions, DOWNLOAD_ORIGINS, ghVersionOk, LIMITS, parseSums,
+  permissionDiff, pickStableRelease, PROVENANCE, readZip, RELEASES_API, REPO, treeHash, validateManifest, verifyDigest,
 } from './lib.mjs';
 
 const STATUS_FILE = 'updater-status.json';
@@ -38,6 +38,11 @@ const LOG = path.join(HOME, 'update.log');
 // Test runs may point at a local mock of the GitHub API; real runs cannot.
 const API = TEST && opt('api') ? opt('api') : RELEASES_API;
 const ALLOWED_ORIGINS = TEST && opt('api') ? [new URL(opt('api')).origin] : DOWNLOAD_ORIGINS;
+const API_BASE = TEST && opt('api') ? new URL(opt('api')).origin : 'https://api.github.com';
+const ATTESTATIONS_PREFIX = attestationsUrl('', API_BASE);
+// Tests may stand in a fake `gh` (a Node script); real runs only ever use the installed GitHub CLI.
+const GH_TEST = TEST && opt('api') ? process.env.AGENTDOCK_UPDATER_GH : undefined;
+if (TEST) console.error('[AGENTDOCK_UPDATER_TEST] 테스트 모드입니다. 실제 설치에 쓰지 마세요.');
 
 fs.mkdirSync(HOME, { recursive: true });
 const state = readJson(STATE) ?? {};
@@ -117,7 +122,7 @@ function lock() {
 // ---------- network (public GitHub only) ----------
 
 async function get(url, { json = false, max = LIMITS.zipBytes } = {}) {
-  if (url !== API && !ALLOWED_ORIGINS.includes(new URL(url).origin)) throw new Error(`허용되지 않은 주소: ${new URL(url).origin}`);
+  if (url !== API && !(url.startsWith(ATTESTATIONS_PREFIX) && /^[0-9a-f]{64}$/.test(url.slice(ATTESTATIONS_PREFIX.length))) && !ALLOWED_ORIGINS.includes(new URL(url).origin)) throw new Error(`허용되지 않은 주소: ${new URL(url).origin}`);
   let res;
   // Follow redirects by hand so every hop is checked before it is requested.
   for (let hop = 0; ; hop++) {
@@ -175,6 +180,8 @@ async function fetchVerified(rel, installed) {
   const sums = rel.sums ? parseSums((await get(rel.sums.browser_download_url, { max: 64 * 1024 })).toString('utf8')) : undefined;
   const v = verifyDigest(zip, rel.zip.name, { digest: rel.zip.digest, sums });
   if (!v.ok) return { ok: false, code: EXIT.verify, reason: `무결성 검증 실패: ${v.reason}` };
+  const prov = await verifyProvenance(zip, rel, v.sha256);
+  if (!prov.ok) return { ok: false, code: EXIT.verify, reason: prov.reason };
   let files;
   try { files = readZip(zip); } catch (e) { return { ok: false, code: EXIT.verify, reason: `압축 파일 검증 실패: ${e.message}` }; }
   const mf = files.find((f) => f.path === 'manifest.json');
@@ -182,7 +189,89 @@ async function fetchVerified(rel, installed) {
   try { manifest = mf ? JSON.parse(mf.data.toString('utf8')) : null; } catch { /* reported below */ }
   const errs = validateManifest(manifest, { expectVersion: rel.version, installed });
   if (errs.length) return { ok: false, code: EXIT.verify, reason: `패키지 검증 실패: ${errs.join('; ')}` };
-  return { ok: true, files, manifest, sha256: v.sha256, sources: v.sources };
+  return { ok: true, files, manifest, sha256: v.sha256, sources: v.sources, provenance: prov };
+}
+
+// ---------- build provenance (GitHub artifact attestation, official verifier) ----------
+
+/** Environment for gh: no token and no stored login are ever used (fresh, empty config dir). */
+// Only what gh needs to run and reach the network; no token or login variable can get through.
+const GH_ENV_KEEP = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|PROGRAMDATA|XDG_CACHE_HOME|XDG_DATA_HOME|XDG_STATE_HOME|HTTPS?_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|LANG|LC_ALL)$/i;
+function ghEnv(configDir) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => GH_ENV_KEEP.test(k)));
+  if (GH_TEST && process.env.FAKE_GH_VERSION) env.FAKE_GH_VERSION = process.env.FAKE_GH_VERSION;
+  return { ...env, GH_CONFIG_DIR: configDir, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
+}
+
+/** Absolute gh executables: known install folders first, then absolute PATH entries (never the current or tool folder). */
+function ghCandidates() {
+  const name = process.platform === 'win32' ? 'gh.exe' : 'gh';
+  const fixed = process.platform === 'win32'
+    ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
+      .filter(Boolean).map((d) => path.join(d, 'GitHub CLI', name))
+    : ['/usr/bin/gh', '/usr/local/bin/gh', '/opt/homebrew/bin/gh'];
+  const unsafe = new Set([process.cwd(), SELF_DIR].map((d) => path.resolve(d).toLowerCase()));
+  const fromPath = (process.env.PATH || process.env.Path || '').split(path.delimiter)
+    .filter((d) => d && path.isAbsolute(d) && !unsafe.has(path.resolve(d).toLowerCase()))
+    .map((d) => path.join(d, name));
+  return [...new Set([...fixed, ...fromPath])].filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
+}
+
+function findGh(env) {
+  const tries = GH_TEST ? [[process.execPath, [GH_TEST]]] : ghCandidates().map((p) => [p, []]);
+  let old = null;
+  for (const [exe, pre] of tries) {
+    const r = spawnSync(exe, [...pre, '--version'], { env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+    if (r.status !== 0) continue;
+    const found = { exe, pre, ok: ghVersionOk(r.stdout), version: String(r.stdout).split('\n')[0].trim().slice(0, 60) };
+    if (found.ok) return found;
+    old ??= found; // keep looking: another install may be new enough
+  }
+  return old;
+}
+
+const GH_HELP = 'GitHub CLI(gh, 무료·로그인 불필요)를 설치한 뒤 다시 실행하세요: winget install --id GitHub.cli -e (Windows) 또는 https://cli.github.com';
+
+/** ok only when GitHub's verifier accepts the bundle and it names this repo, workflow and ref. */
+async function verifyProvenance(zip, rel, hex) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdock-prov-'));
+  try {
+    const env = ghEnv(path.join(tmp, 'gh-config'));
+    fs.mkdirSync(env.GH_CONFIG_DIR);
+    let gh = findGh(env);
+    if (!gh && process.platform === 'win32' && !TEST && await confirm('출처 증명 확인에 GitHub CLI(gh)가 필요합니다. winget으로 설치할까요? (무료, 로그인 불필요)')) {
+      osRun('winget', ['install', '--id', 'GitHub.cli', '-e', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements']);
+      gh = findGh(env);
+    }
+    if (!gh) return { ok: false, reason: `출처 증명 미확인이라 설치하지 않았습니다: gh가 없습니다. ${GH_HELP}` };
+    if (!gh.ok) return { ok: false, reason: `출처 증명 미확인이라 설치하지 않았습니다: ${gh.version}은(는) 너무 오래되었습니다(${PROVENANCE.minGh} 이상). ${GH_HELP}` };
+    let body;
+    try { body = await get(attestationsUrl(hex, API_BASE), { json: true, max: 4 * 1024 * 1024 }); } catch (e) {
+      if (!/^HTTP 404 /.test(e.message)) return { ok: false, reason: `출처 증명 미확인이라 설치하지 않았습니다: 증명을 가져오지 못함 (${String(e.message).slice(0, 120)})` };
+      body = null; // no attestation for this file
+    }
+    const bundles = bundlesFrom(body);
+    if (!bundles.length) return { ok: false, reason: '출처 증명 미확인이라 설치하지 않았습니다: 이 파일의 증명이 GitHub에 없습니다' };
+    const zipPath = path.join(tmp, path.basename(rel.zip.name));
+    const bundlePath = path.join(tmp, 'bundles.jsonl');
+    fs.writeFileSync(zipPath, zip);
+    fs.writeFileSync(bundlePath, bundles.map((b) => JSON.stringify(b)).join('\n') + '\n');
+    const r = spawnSync(gh.exe, [...gh.pre, 'attestation', 'verify', zipPath, '--bundle', bundlePath, '--repo', REPO,
+      '--signer-workflow', PROVENANCE.signerWorkflow, '--deny-self-hosted-runners', '--format', 'json'],
+    { env, encoding: 'utf8', timeout: 180_000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
+    if (r.status !== 0) {
+      const msg = `${r.stderr || ''}${r.error ? r.error.message : ''}`.trim().split('\n').slice(-2).join(' ').slice(0, 300);
+      return { ok: false, reason: `출처 증명 검증 실패라 설치하지 않았습니다: ${msg || `gh 종료 코드 ${r.status}`}` };
+    }
+    let out;
+    try { out = JSON.parse(r.stdout); } catch { return { ok: false, reason: '출처 증명 미확인이라 설치하지 않았습니다: 검증 결과를 읽지 못함' }; }
+    const c = checkProvenance(out, { sha256: hex, version: rel.version });
+    if (!c.ok) return { ok: false, reason: `출처 증명 불일치라 설치하지 않았습니다: ${c.reason}` };
+    log(`provenance ok: ${rel.zip.name} ${c.ref} ${c.run ?? ''}`);
+    return { ok: true, ref: c.ref };
+  } finally {
+    rm(tmp);
+  }
 }
 
 // ---------- backup / swap / rollback ----------
@@ -305,7 +394,7 @@ async function cmdUpdate({ install = false } = {}) {
     writeStatus({ result: 'failed', installed: installed?.version ?? null, latest: rel.version, message: pkg.reason });
     return pkg.code;
   }
-  say(`무결성 확인: SHA-256 ${pkg.sha256.slice(0, 16)}… (${pkg.sources.join(' + ')})`);
+  say(`무결성 확인: SHA-256 ${pkg.sha256.slice(0, 16)}… (${pkg.sources.join(' + ')}), 출처 증명 확인 (${PROVENANCE.signerWorkflow}, ${pkg.provenance.ref})`);
   let permissionsConfirmed = false;
   if (installed) {
     const diff = permissionDiff(installed, pkg.manifest);
@@ -471,12 +560,21 @@ async function cmdSetup() {
   return EXIT.ok;
 }
 
-const COMMANDS = { status: cmdStatus, check: cmdCheck, update: () => cmdUpdate(), install: () => cmdUpdate({ install: true }), rollback: cmdRollback, setup: cmdSetup };
+/** Download and verify the latest release (digest, checksums, provenance, package) without installing. */
+async function cmdVerify() {
+  const rel = await latest();
+  const pkg = await fetchVerified(rel, null);
+  if (!pkg.ok) { say(pkg.reason); return pkg.code; }
+  say(`${rel.version}: SHA-256 ${pkg.sha256.slice(0, 16)}… (${pkg.sources.join(' + ')}), 출처 증명 확인 (${pkg.provenance.ref})`);
+  return EXIT.ok;
+}
+
+const COMMANDS = { verify: cmdVerify, status: cmdStatus, check: cmdCheck, update: () => cmdUpdate(), install: () => cmdUpdate({ install: true }), rollback: cmdRollback, setup: cmdSetup };
 
 async function main() {
   const run = COMMANDS[cmd];
   if (!run) {
-    console.log('사용법: agentdock-update <setup|status|check|update|install|rollback> [--dir <확장 폴더>] [--non-interactive]');
+    console.log('사용법: agentdock-update <setup|status|check|verify|update|install|rollback> [--dir <확장 폴더>] [--non-interactive]');
     return EXIT.usage;
   }
   let unlock = () => {};

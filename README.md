@@ -54,6 +54,8 @@ Claude Code 웹 세션의 **작업 완료**와 **승인·응답 요청**을 감�
 
 **업데이트 도구 (v0.9.0)**: `tools/updater` (릴리스의 `agentdock-updater.zip`)를 실행하면 `agentdock-update.cmd update` 한 줄로 업데이트됩니다. 순서는 최신 안정판 확인, SHA-256 검증, 백업, 교체입니다. 실패하면 자동으로 롤백하고, 권한이 바뀌면 확인을 받습니다. 실행 중인 AgentDock은 1분 안에(패널을 열면 바로) 스스로 다시 로드되고, 설정·대기열·기록은 유지됩니다. Node.js 18 이상과 개발자 모드가 필요합니다. 자세한 내용은 [tools/updater/README.md](tools/updater/README.md)에 있습니다.
 
+**빌드 출처 증명 확인 (업데이트 도구 v0.16.2~)**: 설치 전에 GitHub의 공식 검증기(`gh attestation verify`)로 "이 저장소의 release.yml이 main 또는 해당 버전 태그에서 GitHub 실행기로 빌드한 파일"인지 확인합니다. 확인 실패·미확인이면 설치하지 않습니다. GitHub CLI(무료, 로그인 불필요)가 한 번 필요합니다: `winget install --id GitHub.cli -e`. 토큰·로그인 정보는 쓰지 않습니다. 설치 없이 확인만: `node agentdock-update.mjs verify`.
+
 수동으로 할 때는 새 ZIP을 **기존 폴더에 덮어쓰고** 확장 페이지에서 AgentDock의 새로고침(↻)을 누르세요. 확장 ID가 고정(`nhpklcbloldfeobacdhhokdiokoolfce`)되어 있어 다른 폴더에 다시 설치해도 설정과 기록이 유지됩니다. (v0.1.0에서 올릴 때만 한 번 초기화됩니다.)
 
 **새 버전 알림**: 6시간마다 이 저장소의 공개 릴리스 목록을 확인해(토큰 없음, 개인정보 전송 없음) 새 버전이 있으면 한 번 알리고 패널 상단에 표시합니다. 패널 하단 '업데이트 확인'으로 바로 확인할 수도 있습니다. 자동으로 내려받거나 실행하지 않습니다.

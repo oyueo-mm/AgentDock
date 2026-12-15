@@ -1,4 +1,5 @@
 import {
+  attestationsUrl, bundlesFrom, checkProvenance, ghVersionOk,
   compareVersions, parseSums, permissionDiff, pickStableRelease, readZip, safeEntryPath, sha256,
   validateManifest, verifyDigest,
 } from '../../tools/updater/lib.mjs';
@@ -105,5 +106,42 @@ describe('extension: local update decision', () => {
     expect(decideLocalUpdate({ ...run, permissions: ['storage', 'tabs'] }, { ...run, version: '0.9.0' }, { now }).action).toBe('reload');
     expect(decideLocalUpdate(run, { ...run, version: '0.9.0' }, { now, attempts: [now - 1, now - 2, now - 3] })).toMatchObject({ action: 'hold', reason: 'too-many-attempts' });
     expect(decideLocalUpdate(run, { ...run, version: '0.9.0' }, { now, attempts: [now - 3_700_000, now - 3_800_000, now - 3_900_000] }).action).toBe('reload');
+  });
+});
+
+describe('updater: build provenance', () => {
+  const hex = 'a'.repeat(64);
+  const cert = (o: Record<string, unknown> = {}) => ({
+    issuer: 'https://token.actions.githubusercontent.com', runnerEnvironment: 'github-hosted',
+    sourceRepositoryURI: 'https://github.com/oyueo-mm/AgentDock', sourceRepositoryRef: 'refs/heads/main', sourceRepositoryIdentifier: '1494239090',
+    buildSignerURI: 'https://github.com/oyueo-mm/AgentDock/.github/workflows/release.yml@refs/heads/main', ...o,
+  });
+  const res = (c: object, digest = hex) => [{ verificationResult: { statement: { subject: [{ digest: { sha256: digest } }] }, signature: { certificate: c } } }];
+  it('accepts only this repo, release workflow, GitHub-hosted runner, main or the version tag', () => {
+    expect(checkProvenance(res(cert()), { sha256: hex, version: '1.2.3' })).toMatchObject({ ok: true, ref: 'refs/heads/main' });
+    expect(checkProvenance(res(cert({ sourceRepositoryRef: 'refs/tags/v1.2.3' })), { sha256: hex, version: '1.2.3' }).ok).toBe(true);
+    const bad: Array<[object, RegExp]> = [
+      [cert({ sourceRepositoryRef: 'refs/tags/v9.9.9' }), /브랜치/],
+      [cert({ sourceRepositoryURI: 'https://github.com/evil/AgentDock' }), /다른 저장소/],
+      [cert({ buildSignerURI: 'https://github.com/oyueo-mm/AgentDock/.github/workflows/ci.yml@refs/heads/main' }), /다른 워크플로/],
+      [cert({ buildSignerURI: 'https://github.com/oyueo-mm/AgentDock/.github/workflows/release.yml.evil@x' }), /다른 워크플로/],
+      [cert({ runnerEnvironment: 'self-hosted' }), /호스트/],
+      [cert({ sourceRepositoryIdentifier: '42' }), /id/],
+      [cert({ buildSignerURI: 'https://github.com/oyueo-mm/AgentDock/.github/workflows/Release.yml@refs/heads/main' }), /다른 워크플로/],
+      [cert({ issuer: 'https://accounts.example.com' }), /발급자/],
+    ];
+    for (const [c, re] of bad) expect(checkProvenance(res(c), { sha256: hex, version: '1.2.3' }).reason).toMatch(re);
+    expect(checkProvenance(res(cert(), 'b'.repeat(64)), { sha256: hex, version: '1.2.3' }).reason).toMatch(/해시/);
+    expect(checkProvenance([], { sha256: hex, version: '1.2.3' }).ok).toBe(false);
+    expect(checkProvenance('x', { sha256: hex, version: '1.2.3' }).ok).toBe(false);
+  });
+  it('reads bundles from the public API shape and checks the gh version', () => {
+    expect(bundlesFrom({ attestations: [{ bundle: { a: 1 } }, { bundle: null }, 5, { repository_id: 7, bundle: { b: 1 } }, { repository_id: 1494239090, bundle: { c: 1 } }] })).toEqual([{ a: 1 }, { c: 1 }]);
+    expect(checkProvenance(res(cert({ buildSignerURI: 'https://github.com/OYUEO-MM/agentdock/.github/workflows/release.yml@refs/heads/main' })), { sha256: hex, version: '1.2.3' }).ok).toBe(true);
+    expect(bundlesFrom(null)).toEqual([]);
+    expect(attestationsUrl(hex)).toBe(`https://api.github.com/repos/oyueo-mm/AgentDock/attestations/sha256:${hex}`);
+    expect(ghVersionOk('gh version 2.89.0 (2026-03-26)')).toBe(true);
+    expect(ghVersionOk('gh version 2.45.0 (2024-03-04)')).toBe(false);
+    expect(ghVersionOk('nope')).toBe(false);
   });
 });

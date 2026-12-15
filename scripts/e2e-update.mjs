@@ -18,6 +18,7 @@ const executablePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 const root = await mkdtemp(path.join(tmpdir(), 'ad-upd-'));
 const HOME = path.join(root, 'home');
 const EXT = path.join(root, 'AgentDock-ext');
+const FAKE_GH = path.resolve('tests/fixtures/fake-gh.mjs');
 const fixture = await readFile('tests/fixtures/claude-code-fake.html', 'utf8');
 
 // ---------- packages ----------
@@ -40,10 +41,12 @@ const zipOf = (files) => Buffer.from(makeZip(files.map((f) => ({ name: f.path, d
 // ---------- mock GitHub ----------
 let releases = [];
 const blobs = new Map();
-function publish(version, files, { badSum = false, raw } = {}) {
+const attestations = new Map();
+function publish(version, files, { badSum = false, raw, att = {} } = {}) {
   const name = `agentdock-${version}.zip`;
   const zip = raw ?? zipOf(files);
   blobs.set(name, zip);
+  if (att !== null) attestations.set(sha256(zip), { attestations: [{ bundle: { fakeFor: sha256(zip), ...att } }] });
   const sum = badSum ? sha256(Buffer.from('other')) : sha256(zip);
   blobs.set(`SHA256SUMS-${version}`, Buffer.from(`${sum}  ${name}\n`));
   releases = [{
@@ -56,6 +59,13 @@ function publish(version, files, { badSum = false, raw } = {}) {
 }
 const server = http.createServer((req, res) => {
   if (req.url === '/releases') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(releases)); }
+  const am = /^\/repos\/oyueo-mm\/AgentDock\/attestations\/sha256:([0-9a-f]{64})$/.exec(req.url);
+  if (am) {
+    const body = attestations.get(am[1]);
+    res.statusCode = body ? 200 : 404;
+    res.setHeader('content-type', 'application/json');
+    return res.end(JSON.stringify(body ?? { message: 'Not Found' }));
+  }
   const b = blobs.get(decodeURIComponent(req.url.replace('/dl/', '')));
   if (!b) { res.statusCode = 404; return res.end(); }
   res.end(b);
@@ -63,9 +73,9 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-function tool(args, { input, fail } = {}) {
+function tool(args, { input, fail, env: extra = {} } = {}) {
   return new Promise((resolve) => {
-    const env = { ...process.env, AGENTDOCK_HOME: HOME, AGENTDOCK_UPDATER_TEST: '1', AGENTDOCK_UPDATER_TEST_FAIL: fail ?? '' };
+    const env = { ...process.env, AGENTDOCK_HOME: HOME, AGENTDOCK_UPDATER_TEST: '1', AGENTDOCK_UPDATER_GH: FAKE_GH, GH_TOKEN: 'must-not-be-passed', AGENTDOCK_UPDATER_TEST_FAIL: fail ?? '', ...extra };
     const child = execFile(process.execPath, [TOOL, ...args, '--dir', EXT, '--api', `${base}/releases`], { env }, (err, stdout, stderr) =>
       resolve({ code: err ? err.code ?? 1 : 0, out: `${stdout}${stderr}` }));
     child.stdin.end(input ?? '');
@@ -179,6 +189,34 @@ await step('tampered download (checksum mismatch) is refused, folder unchanged',
   assert.equal(extTree(), before);
   const st = JSON.parse(fs.readFileSync(path.join(EXT, 'updater-status.json'), 'utf8'));
   assert.equal(st.result, 'failed');
+});
+await step('provenance: missing, rejected, wrong repository, wrong tag, no gh, old gh → never installed', async () => {
+  const before = extTree();
+  const cases = [
+    ['50.3.0', { att: null }, {}, /증명이 GitHub에 없습니다/],
+    ['50.3.1', { att: { reject: true } }, {}, /출처 증명 검증 실패/],
+    ['50.3.2', { att: { repo: 'https://github.com/evil/AgentDock' } }, {}, /다른 저장소/],
+    ['50.3.3', { att: { ref: 'refs/heads/feature' } }, {}, /허용되지 않은 브랜치/],
+    ['50.3.4', {}, { AGENTDOCK_UPDATER_GH: path.join(root, 'no-such-gh.mjs') }, /gh가 없습니다/],
+    ['50.3.5', {}, { FAKE_GH_VERSION: '2.40.0' }, /너무 오래되었습니다/],
+  ];
+  try {
+    for (const [v, opts, env, re] of cases) {
+      publish(v, pkg(v), opts);
+      const r = await tool(['update', '--non-interactive'], { env });
+      assert.equal(r.code, 4, `${v}: ${r.out}`);
+      assert.match(r.out, re, `${v}: ${r.out}`);
+      assert.equal(extTree(), before, v);
+    }
+    // `verify` checks the latest release without installing anything.
+    publish('50.3.6', pkg('50.3.6'), { att: { ref: 'refs/tags/v50.3.6' } });
+    const r = await tool(['verify']);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /출처 증명 확인 \(refs\/tags\/v50\.3\.6\)/);
+    assert.equal(extTree(), before);
+  } finally {
+    releases = releases.filter((x) => !x.tag_name.startsWith('v50.3.')); // later steps publish lower versions
+  }
 });
 await step('zip with a path escaping the folder is refused', async () => {
   const before = extTree();
@@ -313,7 +351,7 @@ await step('concurrent runs are refused by the lock', async () => {
 await step('setup: fresh machine → installs to the default folder, copies the path, opens the extensions page, schedules on yes', async () => {
   const home2 = path.join(root, 'home2');
   const run = (input) => new Promise((resolve) => {
-    const env = { ...process.env, AGENTDOCK_HOME: home2, AGENTDOCK_UPDATER_TEST: '1' };
+    const env = { ...process.env, AGENTDOCK_HOME: home2, AGENTDOCK_UPDATER_TEST: '1', AGENTDOCK_UPDATER_GH: FAKE_GH, GH_TOKEN: 'must-not-be-passed' };
     const c = execFile(process.execPath, [TOOL, 'setup', '--api', `${base}/releases`], { env }, (err, stdout) => resolve({ code: err ? err.code ?? 1 : 0, out: stdout }));
     c.stdin.end(input);
   });
@@ -337,7 +375,7 @@ await step('setup: an existing unpacked folder is adopted (data stays with the s
   const home3 = path.join(root, 'home3');
   const old = path.join(root, 'old-unzipped');
   fs.cpSync(EXT, old, { recursive: true });
-  const env = { ...process.env, AGENTDOCK_HOME: home3, AGENTDOCK_UPDATER_TEST: '1' };
+  const env = { ...process.env, AGENTDOCK_HOME: home3, AGENTDOCK_UPDATER_TEST: '1', AGENTDOCK_UPDATER_GH: FAKE_GH, GH_TOKEN: 'must-not-be-passed' };
   const r = await new Promise((resolve) => {
     const c = execFile(process.execPath, [TOOL, 'setup', '--api', `${base}/releases`], { env }, (err, stdout) => resolve({ code: err ? err.code ?? 1 : 0, out: stdout }));
     c.stdin.end(`${old}\nno\n`);
