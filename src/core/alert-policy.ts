@@ -36,6 +36,7 @@ export function nextMode(m: AlertMode): AlertMode {
 }
 
 export const RENOTIFY_MAX_LIMIT = 10;
+export const FOCUS_MAX = 500;
 /** Marks an alert whose reminders are finished (resolved or read); larger than any allowed maximum. */
 export const RENOTIFY_DONE = 1000;
 
@@ -66,5 +67,45 @@ export function displayLabel(settings: Pick<Settings, 'projectNames'>, sessionKe
 
 export function toggleFocus(settings: Settings, projectKey: string): string[] {
   const keys = settings.focusKeys ?? [];
-  return keys.includes(projectKey) ? keys.filter((k) => k !== projectKey) : [...keys, projectKey].slice(0, 50);
+  return keys.includes(projectKey) ? keys.filter((k) => k !== projectKey) : [...keys, projectKey].slice(0, FOCUS_MAX);
+}
+
+/**
+ * Group the given sessions by their project's group. Groups keep the order of their first session,
+ * so with a priority-sorted input the group holding the most urgent session comes first.
+ */
+export function groupSessions<T extends { sessionKey: string }>(settings: Pick<Settings, 'projectGroups'>, sessions: T[]): Array<{ group: string | null; items: T[] }> {
+  const groups = settings.projectGroups ?? {};
+  const by = new Map<string | null, T[]>();
+  for (const s of sessions) {
+    const g = groups[projectKeyOf(s.sessionKey)] || null;
+    by.set(g, [...(by.get(g) ?? []), s]);
+  }
+  return [...by.entries()].map(([group, items]) => ({ group, items }));
+}
+
+/** Project keys in a group (from the settings, whether or not their sessions are open). */
+export function groupMembers(settings: Pick<Settings, 'projectGroups'>, group: string): string[] {
+  return Object.entries(settings.projectGroups ?? {}).filter(([, g]) => g === group).map(([k]) => k);
+}
+
+/** ★ on a group: focus every member, or unfocus them all when all are already focused. */
+export function toggleGroupFocus(settings: Settings, group: string): string[] {
+  const members = groupMembers(settings, group);
+  const keys = settings.focusKeys ?? [];
+  const all = members.length > 0 && members.every((k) => keys.includes(k));
+  return all ? keys.filter((k) => !members.includes(k)) : [...new Set([...keys, ...members])].slice(0, FOCUS_MAX);
+}
+
+/** 🔔 on a group: every member moves to the next mode after the first member's current one. */
+export function cycleGroupMode(settings: Settings, group: string): Settings['alertModes'] {
+  const members = groupMembers(settings, group);
+  if (!members.length) return settings.alertModes;
+  const next = nextMode(modeFor(settings, members[0]!));
+  const modes = { ...settings.alertModes };
+  for (const k of members) {
+    for (const key of Object.keys(modes)) if (key !== k && projectKeyOf(key) === k) delete modes[key]; // threads follow the project
+    if (next === 'all') delete modes[k]; else modes[k] = next;
+  }
+  return modes;
 }

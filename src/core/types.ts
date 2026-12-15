@@ -103,6 +103,8 @@ export interface Settings {
   focusKeys: string[];
   /** User-chosen display names, by project key. */
   projectNames: Record<string, string>;
+  /** User-made project groups: project key -> group name. */
+  projectGroups: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -120,6 +122,7 @@ export const DEFAULT_SETTINGS: Settings = {
   renotifyMax: 5,
   focusKeys: [],
   projectNames: {},
+  projectGroups: {},
 };
 
 /** Messages content script -> service worker. */
