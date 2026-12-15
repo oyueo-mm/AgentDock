@@ -13,7 +13,7 @@
 - ⬜ 실사용 결과로 DOM 규칙 보정 (최우선)
 - ✅ 프로젝트 등록·세션 연결(링크, v0.4.0) · 표시 이름·집중 모드 (v0.11.0)
 - ✅ ChatGPT·Codex 빠른 전환 (v0.4.0, AgentDock이 연 탭만) · 간단히 보기·테마 수동 선택 (v0.16.0)
-- 🔎 릴리스 빌드 출처 증명(attestation, v0.16.1 첫 실행 확인 대기) · 업데이트 도구 내 자동 검증은 승인 필요([verification/release-provenance.md](verification/release-provenance.md))
+- 🔎 릴리스 빌드 출처 증명(attestation, v0.16.1 생성 확인, 서명 검증은 사용자 PC 선택 확인) · 업데이트 도구 내 자동 검증은 승인 필요([verification/release-provenance.md](verification/release-provenance.md))
 
 ## Phase 2 — 멀티 바이브코딩
 - ✅ 다음 지시문 대기열 · 잘못된 프로젝트 전송 방지 · 스마트 추천 · 명령 팔레트 (v0.4.0)
