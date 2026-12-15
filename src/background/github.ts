@@ -33,9 +33,21 @@ export async function githubAllowed(): Promise<boolean> {
   try { return await chrome.permissions.contains({ origins: [GH_ORIGIN_PERMISSION] }); } catch { return false; }
 }
 
+let forceAgain = false;
+
+/** Single flight. A forced refresh that arrives mid-poll runs once more right after (a newly saved repo). */
 export function pollGithub(force = false): Promise<void> {
-  running ??= poll(force).finally(() => { running = null; });
+  if (running) { if (force) forceAgain = true; return running; }
+  running = poll(force).finally(() => {
+    running = null;
+    if (forceAgain) { forceAgain = false; void pollGithub(true); }
+  });
   return running;
+}
+
+/** Permission taken back: forget everything fetched so nothing stale is shown. */
+export async function forgetGithub() {
+  await chrome.storage.local.remove('github');
 }
 
 async function poll(force: boolean) {
@@ -75,7 +87,7 @@ async function poll(force: boolean) {
           cache.fetchedAt[kind] = now;
           cache.error = undefined;
         } else if (status === 304) {
-          cache.fetchedAt[kind] = now; // unchanged (does not count against GitHub's limit)
+          cache.fetchedAt[kind] = now; // unchanged; unauthenticated 304s still count against the limit
         } else if (status === 404 && kind === 'harness') {
           cache.data.harness = null; // no harness folder: normal, not a missing repository
           cache.fetchedAt[kind] = now;
@@ -111,7 +123,7 @@ async function notifyFailure(f: { projects: string[]; url?: string; repo: string
   const pk = f.projects.find((p) => deliveryFor(settings, p, 'error', now).system);
   if (!pk) return;
   const d = deliveryFor(settings, pk, 'error', now);
-  const id = `adgh:${now}`;
+  const id = `adgh:${f.repo}:${now}`;
   if (f.url) await chrome.storage.session.set({ [id]: f.url });
   await chrome.notifications.create(id, {
     type: 'basic',
@@ -130,5 +142,8 @@ chrome.notifications.onClicked.addListener((id) => {
   void chrome.storage.session.get(id).then((r) => {
     const url = r[id] as string | undefined;
     if (url?.startsWith('https://github.com/')) void chrome.tabs.create({ url });
+    void chrome.storage.session.remove(id);
   });
 });
+chrome.notifications.onClosed?.addListener((id) => { if (id.startsWith('adgh:')) void chrome.storage.session.remove(id); });
+chrome.permissions.onRemoved?.addListener((p) => { if (p.origins?.includes(GH_ORIGIN_PERMISSION)) void forgetGithub(); });

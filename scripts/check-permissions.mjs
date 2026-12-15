@@ -35,8 +35,8 @@ for (const f of files) {
   // repositories the user switched on — exactly one call site, fetch(ghUrl(<path>), …) with credentials omitted.
   const gh = f === 'background/sw.js' ? (src.match(/\bfetch\(ghUrl\([A-Za-z_$][\w$]*\(/g) ?? []).length : 0;
   const okFetch = f === 'background/sw.js' && fetches === 1 + gh && gh <= 1 && /fetch\(RELEASES_API,/.test(src) && src.includes(`"${ALLOWED_FETCH_URL}"`)
-    && (src.match(/credentials:\s*"omit"/g) ?? []).length >= 1 + gh && (gh === 0 || /var GH_API = "https:\/\/api\.github\.com";/.test(src));
-  if (/["']?authorization["']?\s*:/i.test(src) || /\btoken=/.test(src)) errors.push(`credentials must never be sent (${f})`);
+    && (src.match(/credentials:\s*"omit"/g) ?? []).length >= 1 + gh && (gh === 0 || (/var GH_API = "https:\/\/api\.github\.com";/.test(src) && /var ghUrl = \(path\) => GH_API \+ path;/.test(src)));
+  if (/authorization|\bcookie\b|\btoken=/i.test(src)) errors.push(`credentials must never be sent (${f})`);
   if (!okFetch) errors.push(`fetch() not allowed in ${f} (only the release check and the GitHub status reader in the service worker)`);
 }
 

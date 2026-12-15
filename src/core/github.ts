@@ -139,7 +139,7 @@ export function dueKinds(c: RepoCache | undefined, now: number): Kind[] {
   if (due('repo', SLOW_MS)) out.push('repo'); // first: the default branch scopes the CI call
   for (const k of FAST_KINDS) if (due(k, FAST_MS)) out.push(k);
   for (const k of ['release', 'deploy'] as Kind[]) if (due(k, SLOW_MS)) out.push(k);
-  if (due('harness', FAST_MS)) out.push('harness');
+  if (due('harness', SLOW_MS)) out.push('harness');
   return out;
 }
 

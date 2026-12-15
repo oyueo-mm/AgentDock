@@ -85,6 +85,14 @@ describe('github poller', () => {
     expect(c.pausedUntil).toBeUndefined();
     expect(c.data.harness).toBeNull();
   });
+  it('a forced refresh during a running poll runs once more afterwards', async () => {
+    responder = (url) => ({ status: 200, body: url.endsWith('/app') ? { default_branch: 'main' } : [] });
+    const first = pollGithub();
+    void pollGithub(true);
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.filter((c) => c.url.includes('/pulls')).length).toBe(2);
+  });
   it('rate limited: stops at once and backs off', async () => {
     responder = () => ({ status: 403, body: {}, remaining: 0 });
     await pollGithub();

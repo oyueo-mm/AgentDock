@@ -121,6 +121,9 @@ export function linkButtons(sessionKey: string): HTMLElement | null {
 
 async function renderGithubStatus() {
   const granted = await chrome.permissions.contains({ origins: [GH_ORIGIN_PERMISSION] }).catch(() => false);
+  const changed = granted !== ghGranted;
+  ghGranted = granted;
+  if (changed) onWorkspaceLoaded?.(data);
   const watched = Object.values(data.links).filter((l) => l.watchGithub).length;
   const b = data.github?.budget;
   const wait = b && b.backoffUntil > Date.now() ? ` · 요청 제한으로 ${Math.ceil((b.backoffUntil - Date.now()) / 60_000)}분 대기` : '';
@@ -132,6 +135,7 @@ async function renderGithubStatus() {
 
 /** GitHub-inferred status for a project (kept visibly apart from the Claude session state). */
 export function githubLine(sessionKey: string): HTMLElement | null {
+  if (!ghGranted) return null;
   const l = data.links[projectKeyOf(sessionKey)];
   const ref = l?.watchGithub ? parseRepo(l.github) : null;
   if (!ref) return null;
@@ -150,7 +154,7 @@ export function githubLine(sessionKey: string): HTMLElement | null {
 export function githubBad(projectKey: string): boolean {
   const l = data.links[projectKey];
   const ref = l?.watchGithub ? parseRepo(l.github) : null;
-  return !!ref && derive(data.github?.repos[repoId(ref)], Date.now()).level === 'bad';
+  return ghGranted && !!ref && derive(data.github?.repos[repoId(ref)], Date.now()).level === 'bad';
 }
 
 // ---------- recommendations ----------
@@ -203,10 +207,15 @@ function renderProjectSelects() {
   }
   // Refill only when the chosen project changes: state updates arrive every few seconds and must not
   // wipe what the user is typing.
-  if ($<HTMLSelectElement>('lProject').value !== filledKey) fillLinkForm();
+  // Outside changes (backup restore, another panel) refill too, unless the user has unsaved edits.
+  const key = $<HTMLSelectElement>('lProject').value;
+  if (key !== filledKey || (!formDirty && JSON.stringify(data.links[key] ?? null) !== filledJson)) fillLinkForm();
 }
 
 let filledKey: string | null = null;
+let ghGranted = false;
+let filledJson = '';
+let formDirty = false;
 
 async function activeClaudeKey(): Promise<string | null> {
   // URLs are readable only for claude.ai tabs (host permission); other sites read as undefined.
@@ -285,7 +294,9 @@ function renderQueue() {
 function fillLinkForm() {
   const key = $<HTMLSelectElement>('lProject').value;
   filledKey = key;
+  formDirty = false;
   const l = data.links[key];
+  filledJson = JSON.stringify(l ?? null);
   for (const k of KINDS) $<HTMLInputElement>(`l-${k}`).value = l?.[k] ?? '';
   $<HTMLInputElement>('l-watch').checked = !!l?.watchGithub;
 }
@@ -311,6 +322,8 @@ async function saveLinks(githubGranted: boolean) {
   }
   data.links = { ...data.links, [key]: next };
   await chrome.storage.local.set({ links: data.links });
+  formDirty = false;
+  filledJson = JSON.stringify(next);
   if (next.watchGithub) {
     msg = '저장했습니다. GitHub 상태를 가져오는 중… (공개 저장소만, 인증 없음)';
     void send({ type: 'panel:github-refresh', force: true });
@@ -349,7 +362,12 @@ export function initWorkspaceUi(extraCommands: () => Command[]) {
     });
   };
   $('lProject').onchange = fillLinkForm;
-  $('ghRevoke').onclick = () => void chrome.permissions.remove({ origins: [GH_ORIGIN_PERMISSION] }).then(() => renderGithubStatus());
+  $('ghRevoke').onclick = () => void chrome.permissions.remove({ origins: [GH_ORIGIN_PERMISSION] }).then(async () => {
+    await chrome.storage.local.remove('github');
+    data.github = null;
+    await renderGithubStatus();
+  });
+  $('linksBox').addEventListener('input', () => { formDirty = true; });
   void renderGithubStatus();
   $('lSave').onclick = () => {
     // The permission prompt must start from this click (a user gesture), before anything is awaited.
