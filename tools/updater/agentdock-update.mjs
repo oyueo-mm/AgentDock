@@ -41,7 +41,8 @@ const ALLOWED_ORIGINS = TEST && opt('api') ? [new URL(opt('api')).origin] : DOWN
 const API_BASE = TEST && opt('api') ? new URL(opt('api')).origin : 'https://api.github.com';
 const ATTESTATIONS_PREFIX = attestationsUrl('', API_BASE);
 // Tests may stand in a fake `gh` (a Node script); real runs only ever use the installed GitHub CLI.
-const GH_TEST = TEST ? process.env.AGENTDOCK_UPDATER_GH : undefined;
+const GH_TEST = TEST && opt('api') ? process.env.AGENTDOCK_UPDATER_GH : undefined;
+if (TEST) console.error('[AGENTDOCK_UPDATER_TEST] 테스트 모드입니다. 실제 설치에 쓰지 마세요.');
 
 fs.mkdirSync(HOME, { recursive: true });
 const state = readJson(STATE) ?? {};
@@ -194,23 +195,39 @@ async function fetchVerified(rel, installed) {
 // ---------- build provenance (GitHub artifact attestation, official verifier) ----------
 
 /** Environment for gh: no token and no stored login are ever used (fresh, empty config dir). */
+// Only what gh needs to run and reach the network; no token or login variable can get through.
+const GH_ENV_KEEP = /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|LOCALAPPDATA|APPDATA|PROGRAMDATA|XDG_CACHE_HOME|XDG_DATA_HOME|XDG_STATE_HOME|HTTPS?_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|LANG|LC_ALL)$/i;
 function ghEnv(configDir) {
-  const env = { ...process.env, GH_CONFIG_DIR: configDir, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
-  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_HOST']) delete env[k];
-  return env;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => GH_ENV_KEEP.test(k)));
+  if (GH_TEST && process.env.FAKE_GH_VERSION) env.FAKE_GH_VERSION = process.env.FAKE_GH_VERSION;
+  return { ...env, GH_CONFIG_DIR: configDir, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
+}
+
+/** Absolute gh executables: known install folders first, then absolute PATH entries (never the current or tool folder). */
+function ghCandidates() {
+  const name = process.platform === 'win32' ? 'gh.exe' : 'gh';
+  const fixed = process.platform === 'win32'
+    ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
+      .filter(Boolean).map((d) => path.join(d, 'GitHub CLI', name))
+    : ['/usr/bin/gh', '/usr/local/bin/gh', '/opt/homebrew/bin/gh'];
+  const unsafe = new Set([process.cwd(), SELF_DIR].map((d) => path.resolve(d).toLowerCase()));
+  const fromPath = (process.env.PATH || process.env.Path || '').split(path.delimiter)
+    .filter((d) => d && path.isAbsolute(d) && !unsafe.has(path.resolve(d).toLowerCase()))
+    .map((d) => path.join(d, name));
+  return [...new Set([...fixed, ...fromPath])].filter((p) => { try { return fs.statSync(p).isFile(); } catch { return false; } });
 }
 
 function findGh(env) {
-  const tries = GH_TEST ? [[process.execPath, [GH_TEST]]] : [['gh', []],
-    // A fresh winget install is not on this process's PATH yet.
-    ...[process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]
-      .filter(Boolean).map((d) => [path.join(d, 'GitHub CLI', 'gh.exe'), []])];
+  const tries = GH_TEST ? [[process.execPath, [GH_TEST]]] : ghCandidates().map((p) => [p, []]);
+  let old = null;
   for (const [exe, pre] of tries) {
-    if (exe !== 'gh' && exe !== process.execPath && !fs.existsSync(exe)) continue;
     const r = spawnSync(exe, [...pre, '--version'], { env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
-    if (r.status === 0) return { exe, pre, ok: ghVersionOk(r.stdout), version: String(r.stdout).split('\n')[0].trim().slice(0, 60) };
+    if (r.status !== 0) continue;
+    const found = { exe, pre, ok: ghVersionOk(r.stdout), version: String(r.stdout).split('\n')[0].trim().slice(0, 60) };
+    if (found.ok) return found;
+    old ??= found; // keep looking: another install may be new enough
   }
-  return null;
+  return old;
 }
 
 const GH_HELP = 'GitHub CLI(gh, 무료·로그인 불필요)를 설치한 뒤 다시 실행하세요: winget install --id GitHub.cli -e (Windows) 또는 https://cli.github.com';

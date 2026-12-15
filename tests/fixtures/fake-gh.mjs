@@ -6,7 +6,7 @@ import fs from 'node:fs';
 
 const a = process.argv.slice(2);
 if (a[0] === '--version') { console.log(`gh version ${process.env.FAKE_GH_VERSION || '2.89.0'} (fake)`); process.exit(0); }
-if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) { console.error('token must not reach gh'); process.exit(9); }
+if (Object.keys(process.env).some((k) => /TOKEN|^GH_HOST$/i.test(k))) { console.error('token must not reach gh'); process.exit(9); }
 if (a[0] !== 'attestation' || a[1] !== 'verify') process.exit(2);
 const file = a[2];
 const bundle = a[a.indexOf('--bundle') + 1];
@@ -21,5 +21,6 @@ console.log(JSON.stringify([{ verificationResult: {
   signature: { certificate: {
     issuer: 'https://token.actions.githubusercontent.com', runnerEnvironment: 'github-hosted', sourceRepositoryURI: repo,
     buildSignerURI: `${repo}/.github/workflows/release.yml@refs/heads/main`, sourceRepositoryRef: b.ref ?? 'refs/heads/main',
+    sourceRepositoryIdentifier: b.repoId ?? '1494239090',
   } },
 } }]));

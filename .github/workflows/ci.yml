@@ -37,6 +37,8 @@ jobs:
   # no token (the updater strips GH_TOKEN/GITHUB_TOKEN and uses an empty gh config).
   provenance:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

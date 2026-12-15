@@ -219,6 +219,9 @@ export function treeHash(files) {
 // this workflow, a GitHub-hosted runner and main or the release tag. Anything else = not installed.
 export const PROVENANCE = {
   repoUri: `https://github.com/${REPO}`,
+  /** GitHub's numeric id: a deleted and re-created repository of the same name gets a new one. */
+  repoId: '1494239090',
+  workflowPath: '.github/workflows/release.yml',
   signerWorkflow: `${REPO}/.github/workflows/release.yml`,
   issuer: 'https://token.actions.githubusercontent.com',
   minGh: '2.60.0',
@@ -228,7 +231,7 @@ export const attestationsUrl = (hex, api = 'https://api.github.com') => `${api}/
 /** Bundles from the attestations API response (at most 10; unknown shapes give none). */
 export function bundlesFrom(body) {
   const list = body && typeof body === 'object' && Array.isArray(body.attestations) ? body.attestations : [];
-  return list.map((a) => a && typeof a === 'object' ? a.bundle : null).filter((b) => b && typeof b === 'object').slice(0, 10);
+  return list.filter((a) => a && typeof a === 'object' && (a.repository_id === undefined || String(a.repository_id) === PROVENANCE.repoId)).map((a) => a.bundle).filter((b) => b && typeof b === 'object').slice(0, 10);
 }
 
 /** gh's version line → whether it is new enough for offline bundle verification with our flags. */
@@ -254,7 +257,10 @@ export function checkProvenance(results, { sha256: hex, version }) {
     if (!cert) { why.add('인증서 정보 없음'); continue; }
     if (!subjects.some((s) => s && s.digest && lc(s.digest.sha256) === hex)) { why.add('파일 해시가 증명과 다름'); continue; }
     if (lc(cert.sourceRepositoryURI) !== lc(PROVENANCE.repoUri)) { why.add(`다른 저장소(${String(cert.sourceRepositoryURI).slice(0, 80)})`); continue; }
-    if (!lc(cert.buildSignerURI).startsWith(lc(`https://github.com/${PROVENANCE.signerWorkflow}@`))) { why.add('다른 워크플로'); continue; }
+    if (String(cert.sourceRepositoryIdentifier) !== PROVENANCE.repoId) { why.add('저장소 id가 다름'); continue; }
+    // Owner/repo are case-insensitive on GitHub; the workflow path is not.
+    const signer = typeof cert.buildSignerURI === 'string' ? cert.buildSignerURI : '';
+    if (!lc(signer).startsWith(`${lc(PROVENANCE.repoUri)}/`) || !signer.slice(PROVENANCE.repoUri.length).startsWith(`/${PROVENANCE.workflowPath}@`)) { why.add('다른 워크플로'); continue; }
     if (cert.issuer !== PROVENANCE.issuer) { why.add('발급자가 GitHub Actions가 아님'); continue; }
     if (cert.runnerEnvironment !== 'github-hosted') { why.add('GitHub 호스트 실행기가 아님'); continue; }
     if (![`refs/heads/main`, `refs/tags/v${version}`].includes(cert.sourceRepositoryRef)) { why.add(`허용되지 않은 브랜치/태그(${String(cert.sourceRepositoryRef).slice(0, 60)})`); continue; }
