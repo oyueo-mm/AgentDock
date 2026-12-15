@@ -863,6 +863,9 @@ await step('health hints: none while watched; "no tab" warning and long-run hint
       else { delete state.sessions[k]; delete state.heartbeats[k]; }
     }
     if (p.watchAgeMs !== undefined) state.watch = { pageAt: Date.now() - p.watchAgeMs, sidebarAt: Date.now() - p.watchAgeMs };
+    // Liveness-only edits don't re-render the panel by design; a visible change makes it read this state now
+    // (the open fake tab would refresh `watch` with its next heartbeat before the 30 s panel timer).
+    if (p.watchAgeMs !== undefined) state.usage = { label: `e2e ${Date.now()}`, at: Date.now() };
     await chrome.storage.local.set({ state });
   }, patch);
   const LR = 'claude-code-web:session_longrun';
@@ -923,6 +926,28 @@ await step('appearance: theme and compact view are panel-only, saved, and keep s
   await panel.waitForFunction(() => document.body.dataset.ready === '1' && document.body.classList.contains('compact'));
   await panel.click('#compactBtn');
   await panel.waitForFunction(() => !document.body.classList.contains('compact'));
+  await panel.close();
+});
+
+await step('performance: heartbeat-only writes do not re-render the panel; real changes do; hidden panel waits', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await new Promise((r) => setTimeout(r, 500));
+  const loads = () => panel.evaluate(() => Number(document.body.dataset.loads ?? 0));
+  const before = await loads();
+  await sw.evaluate(async () => {
+    for (let i = 0; i < 5; i++) {
+      const { state } = await chrome.storage.local.get('state');
+      state.heartbeats = Object.fromEntries(Object.keys(state.heartbeats ?? {}).map((k) => [k, Date.now() + i]));
+      state.watch = { pageAt: Date.now(), sidebarAt: Date.now() };
+      await chrome.storage.local.set({ state });
+    }
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(await loads(), before, 'liveness-only writes must not reload the panel');
+  await sw.evaluate(async () => { const { state } = await chrome.storage.local.get('state'); state.alerts = [...state.alerts]; state.usage = { label: 'perf-test', at: Date.now() }; await chrome.storage.local.set({ state }); });
+  await panel.waitForFunction((b) => Number(document.body.dataset.loads) > b, before);
   await panel.close();
 });
 
