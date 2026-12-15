@@ -84,3 +84,6 @@
 - [ ] 프로젝트 링크에 공개 저장소 주소 입력 → "상태 보기" 체크 → 저장 시 Chrome 권한 창(api.github.com 읽기)이 뜨고 허용 후 "GitHub 기준 · …" 줄이 보임
 - [ ] 거부하면 상태 보기가 꺼진 채 안내 문구가 보임, "GitHub 조회 권한 해제" 후 조회가 멈춤
 - [ ] (CI 실패가 생기면) Windows 알림 1회, 클릭 시 해당 실행 페이지가 열림
+
+## N. v0.16.1 릴리스 출처 증명 (선택, gh CLI가 있을 때만)
+- [ ] `gh attestation verify agentdock-0.16.1.zip --repo oyueo-mm/AgentDock` 가 성공
