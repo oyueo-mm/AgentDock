@@ -1,5 +1,6 @@
+import { addItem, checkProgress, setResolved, toggleCheck, unresolvedText } from '../../src/core/workspace';
 import {
-  LEDGER_MAX, LEDGER_TTL_MS, LIMITS, ledgerAdd, ledgerFind, makeAck, acceptResult, projectToken, snapPromptUrl, SNAPPROMPT_ORIGIN } from '../../src/core/snapprompt';
+  LEDGER_MAX, LEDGER_TTL_MS, LIMITS, ledgerAdd, ledgerFind, makeAck, acceptResolve, acceptResult, projectToken, snapPromptUrl, SNAPPROMPT_ORIGIN } from '../../src/core/snapprompt';
 
 const P = 'claude-code-web:/code/project/chan_SECRET123';
 
@@ -75,5 +76,36 @@ describe('ack + ledger', () => {
     expect(l).toHaveLength(1);
     for (let i = 0; i < LEDGER_MAX + 10; i++) l = ledgerAdd(l, { id: `i${i}`, at: 10, queueId: 'q' }, 10);
     expect(l).toHaveLength(LEDGER_MAX);
+  });
+});
+
+describe('snapprompt: fix-check extension', () => {
+  const png = new Blob([new Uint8Array([1])], { type: 'image/png' });
+  const P2 = 'claude-code-web:/code/project/chan_X';
+  const tokens = new Map([[projectToken(P2), P2]]);
+  const base = { type: 'snapprompt/result', version: 1, project: projectToken(P2), target: 'claude', markdown: 'm', images: [{ name: 'a', png }, { name: 'b', png }] };
+  it('keeps checks/compare/followsUp; malformed ones refuse the whole message', () => {
+    const r = acceptResult({ ...base, checks: [{ id: 'c1', text: ' a ' }], compare: { before: 0, after: 1 }, followsUp: 'aaaaaaaa-1' }, SNAPPROMPT_ORIGIN, tokens);
+    expect(r.ok && r.result).toMatchObject({ checks: [{ id: 'c1', text: 'a' }], compare: { before: 0, after: 1 }, followsUp: 'aaaaaaaa-1' });
+    const bad = [
+      { checks: 'x' }, { checks: [{ id: 'c1', text: 'a' }, { id: 'c1', text: 'b' }] }, { checks: [{ id: 'bad id', text: 'a' }] }, { checks: [{ id: 'c', text: ' ' }] },
+      { compare: { before: 0, after: 0 } }, { compare: { before: 0, after: 2 } }, { compare: { before: 0, after: 1 }, composite: png }, { followsUp: 'x' },
+    ];
+    for (const b of bad) expect(acceptResult({ ...base, ...b }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'format' });
+    expect(acceptResult({ ...base, checks: Array.from({ length: 51 }, (_, i) => ({ id: `c${i}`, text: 'a' })) }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'too-large' });
+  });
+  it('resolve messages: origin, project, ids', () => {
+    const m = { type: 'snapprompt/resolve', version: 1, id: 'bbbbbbbb-1', ref: 'aaaaaaaa-1', project: projectToken(P2), resolved: ['c1', 'c1'] };
+    expect(acceptResolve(m, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: true, projectKey: P2, resolve: { id: 'bbbbbbbb-1', ref: 'aaaaaaaa-1', resolved: ['c1'] } });
+    expect(acceptResolve(m, 'https://evil.example', tokens)).toEqual({ ok: false, reason: 'origin' });
+    expect(acceptResolve({ ...m, project: 'p-zzzzzzzz' }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'unknown-project' });
+    expect(acceptResolve({ ...m, resolved: ['a b'] }, SNAPPROMPT_ORIGIN, tokens)).toEqual({ ok: false, reason: 'format' });
+  });
+  it('queue helpers', () => {
+    const q = addItem([], P2, 'x', 1, { id: 'q1', checks: [{ id: 'c1', text: 'a', done: false }, { id: 'c2', text: 'b', done: false }] });
+    expect(checkProgress(q[0]!)).toEqual({ done: 0, total: 2 });
+    const r = setResolved(q, 'q1', ['c2'], 2);
+    expect(unresolvedText(r[0]!)).toBe('- a');
+    expect(checkProgress(toggleCheck(r, 'q1', 'c1', 3)[0]!)).toEqual({ done: 2, total: 2 });
   });
 });

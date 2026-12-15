@@ -37,3 +37,19 @@ SnapPrompt docs/AGENTDOCK.md 규격을 따릅니다.
 - 같은 `id`를 다시 보내면 다시 저장하지 않고 같은 `ok: true`를 돌려줍니다. 동시에 두 번 와도 한 번만 저장합니다(원장 200건, 7일). 거부되었거나 저장에 실패한 id는 원장에 없으므로 같은 id로 재시도할 수 있습니다.
 - `origin`이 다르면 ACK을 보내지 않습니다(targetOrigin이 고정이라 닿지 않음). AgentDock이 열지 않은 창의 메시지는 무시합니다.
 - `id` 없는 v0.7.0 형식도 계속 받습니다(ACK 없음).
+
+## 수정 지시 확인 확장 (AgentDock v0.18.0, v1과 호환되는 선택 필드)
+`snapprompt/result` v1에 아래 필드를 **선택적으로** 더할 수 있습니다. 없으면 기존과 같습니다. 형식이 틀리면 메시지 전체를 `format`으로 거부합니다(일부만 버리지 않음).
+```ts
+checks?: Array<{ id: string /* [A-Za-z0-9-]{1,64}, 메시지 안에서 유일 */, text: string /* ≤2000자, 공백만 불가 */ }> // 최대 50개
+compare?: { before: number, after: number } // images 배열의 서로 다른 두 위치. composite와 함께 쓰면 거부
+followsUp?: string // 이전에 보낸 result의 id ("이전과 비교" 새 캡처)
+```
+AgentDock 대기열 항목에 수정 지시 체크리스트(해결 n/m), "수정 전/후 이미지 복사" 버튼, "미해결만 복사"(대상 확인 후 복사, 자동 전송 없음), 후속 확인 표시가 생깁니다. 사용자는 AgentDock에서도 직접 체크할 수 있습니다.
+
+해결 표시 동기화 `snapprompt/resolve` v1 (AgentDock이 연 창에서만, origin·프로젝트 토큰 검사 동일):
+```ts
+opener.postMessage({ type: 'snapprompt/resolve', version: 1, id /* 새 메시지 id */, ref /* 원래 result의 id */, project, resolved: string[] /* 해결된 check id 전체 목록 */ }, returnOrigin)
+```
+응답은 같은 `snapprompt/ack` v1(`id` = resolve 메시지 id). `ok:true`는 대기열에 저장·재확인 후. 원래 result를 모르거나(원장 7일) 모르는 check id가 있으면 `format`, 항목이 삭제됐으면 `storage`.
+SnapPrompt 쪽 작업 요약: /mnt/project-files/agentdock/snapprompt-checks-handoff.md
