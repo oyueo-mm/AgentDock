@@ -207,6 +207,7 @@ const REASON: Record<string, string> = {
   'working-ended-new-reply': '실행이 끝나고 새 응답이 표시됨',
   'working-ended': '실행 종료 (응답 확인 불가)',
   'approval-buttons': '승인 버튼 표시',
+  'custom-approval': '승인 버튼 표시 (사용자 추가 문구)',
   'limit-banner': '한도 배너 표시',
   'error-alert': '오류 표시',
 };

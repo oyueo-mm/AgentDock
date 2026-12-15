@@ -629,6 +629,7 @@ await step('renotify max: setting saved from the panel and clamped to 1..10', as
   assert.equal(r ?? 5, 5, 'default 5');
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.evaluate(() => { document.getElementById('renotifyMax').closest('details').open = true; });
   await panel.fill('#renotifyMax', '2');
   await panel.dispatchEvent('#renotifyMax', 'change');
@@ -758,6 +759,36 @@ await step('analytics: real alerts are counted (incl. response time) and shown; 
   assert.equal(await ap.locator('#dailyTable tbody tr').count(), 30);
   assert.deepEqual(requests, [], 'analytics page makes no requests');
   await ap.close();
+});
+await step('diagnostics: an added stop label is detected live (no reload), removal restores built-ins', async () => {
+  await waitFor('idle-ish', async () => !['working', 'needs_approval'].includes(await sessState()));
+  await page.evaluate(() => { const b = document.createElement('button'); b.id = 'customStop'; b.textContent = '작업 멈추기'; document.body.append(b); });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.notEqual(await sessState(), 'working', 'unknown label is not detected by built-in rules');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('ovList').closest('details').open = true; });
+  await panel.selectOption('#ovKind', 'stop');
+  await panel.fill('#ovPhrase', '.*'); // literal, harmless
+  await panel.click('#ovAdd');
+  await panel.fill('#ovPhrase', '작업 멈추기');
+  await panel.press('#ovPhrase', 'Enter');
+  await panel.waitForFunction(() => document.querySelectorAll('#ovList li').length === 2);
+  await waitFor('working via custom label', async () => (await sessState()) === 'working');
+  assert.equal((await state()).sessions[key].evidence, 'custom-stop');
+  assert.equal(await page.evaluate(() => !!document.getElementById('customStop')), true, 'page was not reloaded');
+  // Bad input is refused with a reason.
+  await panel.fill('#ovPhrase', 'x');
+  await panel.click('#ovAdd');
+  await panel.waitForFunction(() => /2글자 이상/.test(document.getElementById('ovMsg').textContent));
+  await page.evaluate(() => document.getElementById('customStop').remove());
+  await waitFor('run ended', async () => (await sessState()) !== 'working');
+  await panel.click('#ovClear');
+  await panel.waitForFunction(() => document.querySelectorAll('#ovList li').length === 0);
+  const o = (await sw.evaluate(() => chrome.storage.local.get('labelOverrides'))).labelOverrides;
+  assert.deepEqual(o.stop, []);
+  await panel.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
