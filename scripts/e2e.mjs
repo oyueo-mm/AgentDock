@@ -797,6 +797,31 @@ await step('diagnostics: an added stop label is detected live (no reload), remov
   assert.deepEqual(o.stop, []);
   await panel.close();
 });
+await step('health hints: none while watched; "no tab" warning and long-run hint from stored state', async () => {
+  await waitFor('watch recorded', async () => (await state()).watch?.sidebarAt > 0, 20000);
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  assert.equal(await panel.evaluate(() => document.getElementById('health').hidden), true, 'no hints while a Claude Code tab with the sidebar reports in');
+  // Patch stored state: { sessions: { key: record | null }, watch }.
+  const edit = (patch) => sw.evaluate(async (p) => {
+    const { state } = await chrome.storage.local.get('state');
+    for (const [k, v] of Object.entries(p.sessions ?? {})) {
+      if (v) { state.sessions[k] = { ...v, stateSince: Date.now() - v.ageMs, lastSeenAt: Date.now() }; state.heartbeats[k] = Date.now(); }
+      else { delete state.sessions[k]; delete state.heartbeats[k]; }
+    }
+    if (p.watchAgeMs !== undefined) state.watch = { pageAt: Date.now() - p.watchAgeMs, sidebarAt: Date.now() - p.watchAgeMs };
+    await chrome.storage.local.set({ state });
+  }, patch);
+  const LR = 'claude-code-web:session_longrun';
+  await edit({ sessions: { [LR]: { sessionKey: LR, state: 'working', ageMs: 70 * 60000, label: 'Long run', url: 'https://claude.ai/code/session_longrun', confidence: 'high', evidence: 'x', source: 'dom-rule', acknowledged: true } } });
+  await panel.waitForFunction(() => [...document.querySelectorAll('#health li')].some((l) => /'Long run' 작업 중 7\d분째/.test(l.textContent)));
+  await edit({ watchAgeMs: 10 * 60000 });
+  await panel.waitForFunction(() => { const l = document.querySelectorAll('#health li'); return l.length === 1 && l[0].className === 'hint-warn' && /Claude Code 열기/.test(l[0].textContent); });
+  await edit({ sessions: { [LR]: null }, watchAgeMs: 0 });
+  await panel.waitForFunction(() => document.getElementById('health').hidden);
+  await panel.close();
+});
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

@@ -78,3 +78,10 @@ label.file input[type=file] { font-size: 11px; max-width: 100%; }
 .rename-input { width: 100%; font: inherit; }
 .focusbar { background: #fef7e0; color: #7a4f01; padding: 5px 10px; font-size: 12px; margin: 0 0 6px; }
 @media (prefers-color-scheme: dark) { .focusbar { background: #3b2f10; color: #fdd663; } }
+/* v0.13.0: health hints */
+.health { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
+.health li { font-size: 12px; padding: 5px 8px; border-radius: 4px; }
+.health .hint-warn { background: #fce8e6; color: #a50e0e; }
+.health .hint-info { background: var(--hover); }
+.health .clickable { cursor: pointer; }
+@media (prefers-color-scheme: dark) { .health .hint-warn { background: #3c1d1b; color: #f6aea9; } }
