@@ -16,6 +16,7 @@ try {
   if (a?.theme === 'light' || a?.theme === 'dark') document.documentElement.dataset.theme = a.theme;
   if (a?.compact) document.body.classList.add('compact');
 } catch { /* ignore */ }
+import { panelNeedsRefresh } from '../core/panel-refresh';
 import { githubBad, githubLine, initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
@@ -101,7 +102,7 @@ function groupHeader(group: string, items: SessionRecord[]): HTMLLIElement {
   const toggle = () => {
     if (collapsed.has(group)) collapsed.delete(group); else collapsed.add(group);
     localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
-    void load();
+    requestLoad();
   };
   li.onclick = toggle;
   // Only the header itself: Enter/Space on its ★/🔔 buttons must press those buttons.
@@ -141,7 +142,7 @@ function sessionRow(s: SessionRecord): HTMLLIElement {
     forget.className = 'forget ghost';
     forget.textContent = '×';
     forget.title = '목록에서 제거';
-    forget.onclick = (e) => { e.stopPropagation(); void send({ type: 'panel:forget', sessionKey: s.sessionKey }).then(load); };
+    forget.onclick = (e) => { e.stopPropagation(); void send({ type: 'panel:forget', sessionKey: s.sessionKey }).then(requestLoad); };
     const mode = modeFor(settings, s.sessionKey);
     const modeBtn = document.createElement('button');
     modeBtn.className = `mode ghost mode-${mode}`;
@@ -218,7 +219,7 @@ function startInlineEdit(label: HTMLElement, o: { value: string; placeholder: st
     if (save) apply(cleanName(input.value));
     input.replaceWith(label); // before saving: the list is not rebuilt while an edit box is open
     // Saving re-renders via the storage change; a cancel redraws what was skipped meanwhile.
-    void (save ? chrome.storage.local.set({ settings }) : load());
+    void (save ? chrome.storage.local.set({ settings }) : requestLoad());
   };
   input.onkeydown = (e) => {
     e.stopPropagation();
@@ -385,6 +386,21 @@ async function saveSettings() {
   await chrome.storage.local.set({ settings });
 }
 
+let loading: Promise<void> | null = null;
+let loadAgain = false;
+let staleWhileHidden = false;
+/** One load at a time; changes during a load cause exactly one more. Nothing renders while the panel is hidden. */
+function requestLoad() {
+  if (document.hidden) { staleWhileHidden = true; return; }
+  staleWhileHidden = false;
+  if (loading) { loadAgain = true; return; }
+  document.body.dataset.loads = String(Number(document.body.dataset.loads ?? 0) + 1); // tests count renders
+  loading = load().catch(() => {}).finally(() => {
+    loading = null;
+    if (loadAgain) { loadAgain = false; requestLoad(); }
+  });
+}
+
 async function load() {
   const r = await send<{ state: PersistedState; settings: Settings; diag: Record<string, DetectorDiagnostics> }>({ type: 'panel:get' });
   settings = r.settings;
@@ -496,12 +512,21 @@ function openAnalytics() { void chrome.tabs.create({ url: chrome.runtime.getURL(
 
 let renderedSettings = false;
 let lastSessions: SessionRecord[] = [];
+/** Advanced sections are set up the first time they are opened (faster first paint, less memory). */
+function onFirstOpen(box: HTMLDetailsElement | null, setup: () => Promise<void> | void) {
+  if (!box) { void setup(); return; }
+  if (box.open) { void setup(); return; }
+  const h = () => { if (!box.open) return; box.removeEventListener('toggle', h); void setup(); };
+  box.addEventListener('toggle', h);
+}
+
 async function init() {
-  await initIdeaDockUi();
-  initSnapPromptUi();
-  await initDataUi();
-  await initOverridesUi();
-  await load();
+  await initIdeaDockUi(); // recommendations in the main list use IdeaDock data
+  initSnapPromptUi(); // must be ready for SnapPrompt messages at any time
+  await load().catch(() => {}); // a sleepy worker must not leave the rest of the panel unset
+  onFirstOpen($('ovList').closest('details'), initOverridesUi);
+  // A restore reloads the panel and leaves its result message for the data section: show it right away.
+  if (sessionStorage.getItem('bkDone')) await initDataUi(); else onFirstOpen($('dataBox') as HTMLDetailsElement, initDataUi);
   // Opening the panel also checks the extension folder for files replaced by the updater tool.
   void send({ type: 'panel:local-update' }).catch(() => {});
   if (!renderedSettings) { renderSettings(); renderedSettings = true; }
@@ -523,26 +548,27 @@ async function init() {
     { id: 'tile', title: '열린 프로젝트 나란히 보기 (최대 4개)', run: () => void tile(pickForTiling(lastSessions)).then((m) => { ($('dataBox') as HTMLDetailsElement).open = true; $('wsMsg').textContent = m; }) },
     { id: 'ghrefresh', title: 'GitHub 상태 새로 고침 (조회를 켠 공개 저장소)', run: () => void send({ type: 'panel:github-refresh', force: true }) },
     { id: 'focusoff', title: '집중 모드 끄기 (모든 프로젝트 알림)', run: () => { settings = { ...settings, focusKeys: [] }; void chrome.storage.local.set({ settings }); } },
-    { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(load) },
-    { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(load) },
+    { id: 'readall', title: '모든 알림 읽음 처리', run: () => void send({ type: 'panel:mark-all-read' }).then(requestLoad) },
+    { id: 'update', title: '업데이트 확인', run: () => void send({ type: 'panel:check-update' }).then(requestLoad) },
     { id: 'analytics', title: '생산성 분석 열기', run: openAnalytics },
     { id: 'queue', title: '지시문 대기열 열기', run: () => { ($('queueBox') as HTMLDetailsElement).open = true; $('qText').focus(); } },
     { id: 'links', title: '프로젝트 링크 설정', run: () => { ($('linksBox') as HTMLDetailsElement).open = true; } },
     { id: 'ideadock', title: 'IdeaDock 아이디어 가져오기', run: () => { ($('ideaBox') as HTMLDetailsElement).open = true; } },
   ]);
   $('openAnalytics').onclick = openAnalytics;
-  $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
+  $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(requestLoad); };
   $('theme').addEventListener('change', () => void saveSettings().then(applyAppearance));
   $('compactBtn').onclick = () => {
     settings = { ...settings, compact: !settings.compact };
     applyAppearance();
     void chrome.storage.local.set({ settings });
   };
-  $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
+  $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(requestLoad);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
   $('reportMissed').onclick = () => void report('missed');
-  chrome.storage.onChanged.addListener((_c, area) => { if (area === 'local') void load(); });
-  setInterval(() => void load(), 30_000); // keep "n분 전" fresh
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && panelNeedsRefresh(c)) requestLoad(); });
+  setInterval(() => requestLoad(), 30_000); // keep "n분 전" and liveness hints fresh
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && staleWhileHidden) requestLoad(); });
   document.body.dataset.ready = '1'; // all handlers attached (used by tests)
 }
 void init();
