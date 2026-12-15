@@ -11,6 +11,7 @@
   <strong>AgentDock</strong>
   <span id="unread" class="pill" hidden></span>
   <button id="pause" class="ghost" title="알림 일시 중지 (감지·기록은 계속)">일시 중지</button>
+  <button id="compactBtn" class="ghost" title="간단히 보기: 세션을 한 줄로, 부가 도구 숨김 (알림은 그대로)" aria-pressed="false">▤</button>
   <button id="readAll" class="ghost" title="모든 알림 읽음 처리">모두 읽음</button>
 </header>
 <div id="pausedBar" class="paused" hidden><span id="pausedText"></span> <button id="resume" class="ghost">다시 켜기</button></div>
@@ -68,10 +69,12 @@
       <select id="lProject"></select>
       <label>ChatGPT <input id="l-chatgpt" type="url" placeholder="https://chatgpt.com/..." /></label>
       <label>Codex <input id="l-codex" type="url" placeholder="https://chatgpt.com/codex/..." /></label>
-      <label>GitHub <input id="l-github" type="url" placeholder="https://github.com/..." /></label>
+      <label>GitHub <input id="l-github" type="url" placeholder="https://github.com/소유자/저장소" /></label>
+      <label title="저장할 때 api.github.com 접근 권한을 한 번 묻습니다. 토큰·쿠키·로그인 정보는 쓰지 않고, 비공개 저장소는 조회하지 않습니다."><input type="checkbox" id="l-watch" /> 이 저장소의 PR·CI·릴리스·배포 상태 보기 (공개 저장소만, 인증 없이 읽기 전용)</label>
       <label>Preview <input id="l-preview" type="url" /></label>
       <label>Production <input id="l-production" type="url" /></label>
       <div class="row"><button id="lSave">저장</button><span id="lMsg" class="muted"></span></div>
+      <p class="muted"><span id="ghStatus"></span> <button id="ghRevoke" class="ghost" hidden>GitHub 접근 권한 해제</button></p>
     </div>
   </details>
 
@@ -124,6 +127,7 @@
       <label>재알림 간격(분, 0=끔) <input type="number" id="renotifyMinutes" min="0" max="60" /></label>
       <label>재알림 최대 횟수 <input type="number" id="renotifyMax" min="1" max="10" /></label>
       <label><input type="checkbox" id="doNotDisturb" /> 방해 금지 (기록만, 알림·소리 없음)</label>
+      <label>화면 테마 <select id="theme"><option value="system">시스템 따라가기</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
       <label><input type="checkbox" id="skipWhenViewing" /> 지금 보고 있는 스레드·프로젝트는 알림 생략 (기록은 남음)</label>
       <fieldset>
         <legend>알림 받을 상태</legend>

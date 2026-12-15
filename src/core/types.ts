@@ -105,6 +105,10 @@ export interface Settings {
   projectNames: Record<string, string>;
   /** User-made project groups: project key -> group name. */
   projectGroups: Record<string, string>;
+  /** Panel colours: follow the OS, or fixed light/dark. */
+  theme: 'system' | 'light' | 'dark';
+  /** Compact panel: one line per session, extra tools hidden (alerts unchanged). */
+  compact: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -123,6 +127,8 @@ export const DEFAULT_SETTINGS: Settings = {
   focusKeys: [],
   projectNames: {},
   projectGroups: {},
+  theme: 'system',
+  compact: false,
 };
 
 /** Messages content script -> service worker. */

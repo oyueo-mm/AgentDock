@@ -12,12 +12,12 @@
 ## Phase 1 — 실사용 핵심
 - ⬜ 실사용 결과로 DOM 규칙 보정 (최우선)
 - ✅ 프로젝트 등록·세션 연결(링크, v0.4.0) · 표시 이름·집중 모드 (v0.11.0)
-- ⬜ ChatGPT·Codex 빠른 전환(링크·기존 탭 활성화), 최소화(아이콘) 모드, 테마 수동 선택
-- ⬜ 서명된 GitHub Release 자동화 검증
+- ✅ ChatGPT·Codex 빠른 전환 (v0.4.0, AgentDock이 연 탭만) · 간단히 보기·테마 수동 선택 (v0.16.0)
+- 🔎 릴리스 빌드 출처 증명(attestation, v0.16.1 생성 확인, 서명 검증은 사용자 PC 선택 확인) · 업데이트 도구 내 자동 검증은 승인 필요([verification/release-provenance.md](verification/release-provenance.md))
 
 ## Phase 2 — 멀티 바이브코딩
 - ✅ 다음 지시문 대기열 · 잘못된 프로젝트 전송 방지 · 스마트 추천 · 명령 팔레트 (v0.4.0)
 - ✅ 작업 공간 저장/복원 (v0.10.0) · 창 나란히 배치 (v0.11.0) · ✅ 정체/연결 진단 (v0.13.0)
 
 ## Phase 3 — 생태계
-- ✅ 생산성 분석 (v0.10.0) · ✅ IdeaDock (v0.5.0) · ✅ SnapPrompt (v0.7~0.8) · ⬜ 사용량(수동/공식 방식) · ⬜ GitHub PR/CI ([integrations/snapprompt.md](integrations/snapprompt.md))
+- ✅ 생산성 분석 (v0.10.0) · ✅ IdeaDock (v0.5.0) · ✅ SnapPrompt (v0.7~0.8) · ⬜ 사용량(수동/공식 방식) · ✅ GitHub PR/CI (v0.15.0, 공개 저장소) ([integrations/snapprompt.md](integrations/snapprompt.md))

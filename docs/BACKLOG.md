@@ -8,6 +8,7 @@
 - [x] 업데이트 시 설정·데이터 보존: 고정 확장 ID (v0.2.0)
 - [x] 업데이트 과정 간소화: tools/updater (v0.9.0), Smart App Control 대응 node 실행 (v0.10.1)
 - [x] 신규 버전 자동 감지·안내 (v0.3.0, 승인됨)
+- [x] 프로젝트별 GitHub 상태(공개 저장소, 인증 없는 읽기 전용, v0.15.0): PR·CI·릴리스·배포, CI 실패/정체/병합 대기 구분, 캐시·백오프, 그룹·집중 모드·알림 연계
 - [x] GitHub Release 발행 (release.yml dispatch, v0.3.0~)
 
 ## 생산성 (v0.4.0)
