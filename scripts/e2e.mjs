@@ -227,6 +227,7 @@ await step('no duplicate tab when focusing an open session', async () => {
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const before = ctx.pages().length;
   const stBefore = (await state()).sessions[key].state;
   await panel.evaluate((k) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: k }), key);
@@ -244,6 +245,7 @@ await step('manual update check: newer release shown, no credentials sent', asyn
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const u = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:check-update' }));
   if (releaseRequests === 0) throw new Error('release request not intercepted (route did not apply to SW fetch)');
   assert.equal(u.available, true);
@@ -263,6 +265,7 @@ await step('workspace: link quick-switch reuses its tab, palette runs it, queue 
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const n0 = ctx.pages().length;
   const opened = ctx.waitForEvent('page');
   const r1 = await panel.evaluate((url) => chrome.runtime.sendMessage({ type: 'panel:open-link', url }), LINK);
@@ -296,6 +299,7 @@ await step('IdeaDock backup import: local only, links ideas to projects, adds dr
   const requests = [];
   panel.on('request', (r) => { if (!r.url().startsWith('chrome-extension://')) requests.push(r.url()); });
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.locator('#ideaBox summary').click();
   await panel.setInputFiles('#iFile', new URL('../tests/fixtures/ideadock-backup-v2.json', import.meta.url).pathname);
   await panel.waitForSelector('#ideas li[data-idea="i1"]', { timeout: 3000 });
@@ -328,6 +332,7 @@ await step('alert names the exact thread and opens it on click', async () => {
   assert.equal(a.targetUrl, 'https://claude.ai/code/project/chan_fakeA?thread=t7');
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const opened = ctx.waitForEvent('page');
   await panel.evaluate((x) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: x.k, targetUrl: x.u }), { k: PK, u: a.targetUrl });
   const tp = await opened;
@@ -417,6 +422,7 @@ await step('missed-alert guard: approval in a background tab alerts even with sk
 await step('wrong-alert report: marks the alert and copies grounds without names/URLs', async () => {
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const target = (await state()).alerts.at(-1);
   const r = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'panel:report', feedback: 'nothing-to-do', alertId: id }), target.id);
   assert.ok(r.ok);
@@ -442,6 +448,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.waitForSelector('li');
   await panel.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
   const opened = ctx.waitForEvent('page', { timeout: 10_000 }).catch(() => null);
@@ -529,6 +536,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await panel.close();
   const panel2 = await ctx.newPage();
   await panel2.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel2.waitForFunction(() => document.body.dataset.ready === '1');
   await panel2.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
   await panel2.waitForSelector('#queue li button:has-text("이미지 복사")');
   const blobs = await panel2.evaluate(async (id) => new Promise((res) => {
@@ -550,6 +558,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await sw.evaluate(() => chrome.storage.local.set({ queue: [], snapAckLedger: [] }));
   const cleanup = await ctx.newPage();
   await cleanup.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await cleanup.waitForFunction(() => document.body.dataset.ready === '1');
   await cleanup.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('agentdock-snap'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
   await cleanup.close();
 });
@@ -558,6 +567,7 @@ await step('workspace: save open Claude tabs, reopen only the missing ones', asy
   await extra.goto('https://claude.ai/code/session_ws_extra');
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
   await panel.fill('#wsName', '테스트 공간');
   await panel.click('#wsSave');
@@ -580,6 +590,7 @@ await step('workspace: save open Claude tabs, reopen only the missing ones', asy
 await step('focus mode (★) silences other projects, rename (✎) names alerts and the list', async () => {
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.waitForSelector('#sessions li, #quiet li');
   await panel.evaluate(() => { document.getElementById('quietBox').open = true; });
   const row = panel.locator('#sessions li, #quiet li', { hasText: 'E2E fake session' }).first();
@@ -621,6 +632,43 @@ await step('focus mode (★) silences other projects, rename (✎) names alerts 
   await waitFor('focus off', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.focusKeys.length === 0);
   await panel.close();
 });
+await step('project groups: assign via ▦, group ★/🔔 apply to all members, collapsed group still shows what needs attention', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('quietBox').open = true; });
+  const settingsNow = async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings;
+  const assign = async (k, group) => {
+    const row = panel.locator(`li[data-key="${k}"]`).first();
+    await row.hover(); await row.locator('button.group').click();
+    await panel.fill('.rename-input', group);
+    await panel.press('.rename-input', 'Enter');
+  };
+  await assign(key, ' 업무 ');
+  await waitFor('grouped', async () => (await settingsNow()).projectGroups?.[key] === '업무');
+  await assign(PK, '업무');
+  await waitFor('grouped 2', async () => (await settingsNow()).projectGroups?.[PK] === '업무');
+  // Threads of a grouped project follow it, so the header counts them too.
+  await panel.waitForFunction(() => [...document.querySelectorAll('.group-head')].some((h) => /업무 \(\d+\)/.test(h.textContent)));
+  assert.equal(await panel.evaluate(() => document.querySelectorAll('#groupNames option').length), 1, 'existing group offered');
+  const head = panel.locator('.group-head', { hasText: '업무' }).first();
+  await head.locator('button.gfocus').click();
+  await waitFor('group focus', async () => { const f = (await settingsNow()).focusKeys; return f.includes(key) && f.includes(PK); });
+  await head.locator('button.gmode').click();
+  await waitFor('group mode', async () => { const m = (await settingsNow()).alertModes; return m[key] === 'attention' && m[PK] === 'attention'; });
+  // Collapse: members hidden, but an approval inside is still announced on the header.
+  await panel.locator('.group-head', { hasText: '업무' }).first().click();
+  await panel.waitForFunction((k) => !document.querySelector(`li[data-key="${k}"]`), key);
+  await page.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('approval', async () => (await sessState()) === 'needs_approval');
+  await panel.waitForFunction(() => [...document.querySelectorAll('.group-head')].some((h) => /확인 필요 1/.test(h.textContent)));
+  await page.evaluate(() => { window.fake.approval(false); window.fake.working(false); });
+  await waitFor('resolved', async () => (await sessState()) !== 'needs_approval');
+  // Cleanup: expand, clear groups, focus and modes.
+  await panel.evaluate(() => localStorage.removeItem('ad.collapsedGroups'));
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, projectGroups: {}, focusKeys: [], alertModes: {} } })));
+  await panel.close();
+});
 await step('renotify max: setting saved from the panel and clamped to 1..10', async () => {
   const r = await sw.evaluate(async () => {
     const { settings } = await chrome.storage.local.get('settings');
@@ -648,6 +696,7 @@ await step('side by side: tiles open pages into separate windows without reloadi
   // Chrome's real display is 800x600, so the test passes the real display as the work area.
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const res = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:tile', urls: ['https://claude.ai/code/session_e2e1', 'https://claude.ai/code/session_tile_b', 'https://claude.ai/code/session_tile_c', 'https://evil.example/'], area: { left: 0, top: 0, width: 800, height: 600 } }));
   assert.deepEqual(res, { tiled: 3, opened: 1, unplaced: 0 });
   // Playwright resizes a newly opened page to its emulated viewport once it attaches, so tile again
@@ -688,6 +737,7 @@ await step('backup: file has settings/queue/links/workspace (+images), no histor
   }), PKB);
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.evaluate(() => new Promise((res) => {
     const r = indexedDB.open('agentdock-snap', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('images');

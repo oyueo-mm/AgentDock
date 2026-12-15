@@ -78,3 +78,30 @@ describe('v0.11.0 focus mode, names, renotify limit', () => {
     expect(renotifyLimit(base)).toBe(5);
   });
 });
+
+import { cycleGroupMode, groupMembers, groupSessions, toggleGroupFocus } from '../../src/core/alert-policy';
+
+describe('v0.14.0 project groups', () => {
+  const A = 'claude-code-web:/code/project/a';
+  const B = 'claude-code-web:/code/project/b';
+  const C = 'claude-code-web:session_c';
+  const s = { ...DEFAULT_SETTINGS, projectGroups: { [A]: '업무', [B]: '업무' } };
+  it('groups sessions (threads follow their project), ungrouped first', () => {
+    const g = groupSessions(s, [{ sessionKey: C }, { sessionKey: `${A}?thread=t` }, { sessionKey: B }]);
+    expect(g.map((x) => [x.group, x.items.map((i) => i.sessionKey)])).toEqual([[null, [C]], ['업무', [`${A}?thread=t`, B]]]);
+    expect(groupMembers(s, '업무')).toEqual([A, B]);
+  });
+  it('group ★ focuses all, then unfocuses all', () => {
+    const f = toggleGroupFocus(s, '업무');
+    expect(f).toEqual([A, B]);
+    expect(toggleGroupFocus({ ...s, focusKeys: f }, '업무')).toEqual([]);
+    expect(toggleGroupFocus({ ...s, focusKeys: [A, C] }, '업무').sort()).toEqual([A, B, C].sort());
+  });
+  it('group 🔔 cycles every member from the first member\'s mode; thread overrides follow', () => {
+    const m1 = cycleGroupMode({ ...s, alertModes: { [`${A}?thread=t`]: 'off' } }, '업무');
+    expect(m1).toEqual({ [A]: 'attention', [B]: 'attention' });
+    const m2 = cycleGroupMode({ ...s, alertModes: m1 }, '업무');
+    expect(m2).toEqual({ [A]: 'off', [B]: 'off' });
+    expect(cycleGroupMode({ ...s, alertModes: m2 }, '업무')).toEqual({});
+  });
+});

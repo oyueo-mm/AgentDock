@@ -5,7 +5,7 @@ import { STATE_LABEL_KO } from '../core/reducer';
 import { initDataUi } from './data-ui';
 import type { PersistedState } from '../background/storage';
 import type { DetectorDiagnostics, SessionRecord, SessionState, Settings } from '../core/types';
-import { cleanName, displayLabel, modeFor, nextMode, projectKeyOf, RENOTIFY_DONE, toggleFocus, type AlertMode } from '../core/alert-policy';
+import { cleanName, cycleGroupMode, displayLabel, groupMembers, groupSessions, modeFor, nextMode, projectKeyOf, RENOTIFY_DONE, toggleFocus, toggleGroupFocus, type AlertMode } from '../core/alert-policy';
 import { initIdeaDockUi } from './ideadock-ui';
 import { initSnapPromptUi } from './snapprompt-ui';
 import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
@@ -43,11 +43,68 @@ function renderSessions(sessions: SessionRecord[]) {
   $('quietSummary').textContent = `대기·연결 끊김 ${quiet.length}개`;
 }
 
+const COLLAPSED_KEY = 'ad.collapsedGroups';
+const collapsed = new Set<string>(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]') as string[]);
+const ATTN: SessionRecord['state'][] = ['needs_approval', 'needs_input', 'error', 'limit_reached'];
+
+/** Session rows, under collapsible group headers when the user made groups. */
 function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
   ul.replaceChildren();
-  for (const s of sessions) {
+  for (const { group, items } of groupSessions(settings, sessions)) {
+    if (group !== null) ul.append(groupHeader(group, items));
+    if (group === null || !collapsed.has(group)) for (const s of items) ul.append(sessionRow(s));
+  }
+  renderGroupNames();
+}
+
+function groupHeader(group: string, items: SessionRecord[]): HTMLLIElement {
+  const li = document.createElement('li');
+  li.className = 'group-head';
+  const isCollapsed = collapsed.has(group);
+  li.setAttribute('aria-expanded', String(!isCollapsed));
+  const name = document.createElement('div');
+  name.className = 'label';
+  const attn = items.filter((s) => ATTN.includes(s.state)).length;
+  // A collapsed group still says when something inside needs the user.
+  name.textContent = `${isCollapsed ? '▸' : '▾'} ${group} (${items.length})${attn ? ` · 확인 필요 ${attn}` : ''}`;
+  const caret = document.createElement('span');
+  const members = groupMembers(settings, group);
+  const focusedAll = members.length > 0 && members.every((k) => (settings.focusKeys ?? []).includes(k));
+  const focusBtn = document.createElement('button');
+  focusBtn.className = `ghost gfocus${focusedAll ? ' on' : ''}`;
+  focusBtn.textContent = focusedAll ? '★' : '☆';
+  focusBtn.title = focusedAll ? '이 묶음을 집중 프로젝트에서 빼기' : '이 묶음 전체를 집중 프로젝트로 지정';
+  focusBtn.onclick = (e) => { e.stopPropagation(); settings = { ...settings, focusKeys: toggleGroupFocus(settings, group) }; void chrome.storage.local.set({ settings }); };
+  const mode = members.length ? modeFor(settings, members[0]!) : 'all';
+  const modeBtn = document.createElement('button');
+  modeBtn.className = 'ghost gmode';
+  modeBtn.textContent = MODE_ICON[mode];
+  modeBtn.title = `묶음 전체 알림: ${MODE_TITLE[mode]} (누르면 바뀜)`;
+  modeBtn.onclick = (e) => { e.stopPropagation(); settings = { ...settings, alertModes: cycleGroupMode(settings, group) }; void chrome.storage.local.set({ settings }); };
+  li.append(caret, name, focusBtn, modeBtn);
+  li.tabIndex = 0;
+  const toggle = () => {
+    if (collapsed.has(group)) collapsed.delete(group); else collapsed.add(group);
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed]));
+    void load();
+  };
+  li.onclick = toggle;
+  li.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+  return li;
+}
+
+/** Existing group names, offered when assigning a project to a group. */
+function renderGroupNames() {
+  const dl = $('groupNames');
+  const names = [...new Set(Object.values(settings.projectGroups ?? {}))].sort();
+  dl.replaceChildren(...names.map((n) => new Option(n)));
+}
+
+function sessionRow(s: SessionRecord): HTMLLIElement {
+  {
     const li = document.createElement('li');
     li.className = `s-${s.state}${s.acknowledged ? '' : ' unack'}`;
+    li.dataset.key = s.sessionKey;
     li.title = `근거: ${s.evidence} · 출처: ${s.source} · 신뢰도: ${s.confidence}`;
     const dot = document.createElement('span');
     dot.className = 'dot';
@@ -100,32 +157,49 @@ function renderList(ul: HTMLElement, sessions: SessionRecord[]) {
     renameBtn.textContent = '✎';
     renameBtn.title = '프로젝트 표시 이름 바꾸기';
     renameBtn.onclick = (e) => { e.stopPropagation(); startRename(label, pk, s.label); };
-    li.append(dot, body, focusBtn, renameBtn, modeBtn, forget);
+    const groupBtn = document.createElement('button');
+    groupBtn.className = 'group ghost';
+    groupBtn.textContent = '▦';
+    groupBtn.title = settings.projectGroups?.[pk] ? `묶음: ${settings.projectGroups[pk]} (바꾸기)` : '묶음 지정';
+    groupBtn.onclick = (e) => {
+      e.stopPropagation();
+      startInlineEdit(label, { value: settings.projectGroups?.[pk] ?? '', placeholder: '묶음 이름 (비우면 해제)', aria: '프로젝트 묶음 이름 (비우면 묶음 해제)', list: 'groupNames' }, (v) => {
+        const groups = { ...(settings.projectGroups ?? {}) };
+        if (v) groups[pk] = v; else delete groups[pk];
+        settings = { ...settings, projectGroups: groups };
+      });
+    };
+    li.append(dot, body, focusBtn, renameBtn, groupBtn, modeBtn, forget);
     li.onclick = () => void send({ type: 'panel:focus', sessionKey: s.sessionKey });
-    ul.append(li);
+    return li;
   }
 }
 
 /** Inline rename: Enter saves, Esc cancels, empty restores the detected name. */
 function startRename(label: HTMLElement, projectKey: string, detected: string) {
+  startInlineEdit(label, { value: settings.projectNames?.[projectKey] ?? '', placeholder: detected || '표시 이름', aria: '프로젝트 표시 이름 (비우면 감지된 이름)' }, (v) => {
+    const names = { ...(settings.projectNames ?? {}) };
+    if (v) names[projectKey] = v; else delete names[projectKey];
+    settings = { ...settings, projectNames: names };
+  });
+}
+
+/** Inline text box in place of a label: Enter/blur saves (cleaned; empty clears), Esc cancels. */
+function startInlineEdit(label: HTMLElement, o: { value: string; placeholder: string; aria: string; list?: string }, apply: (v: string) => void) {
   const input = document.createElement('input');
   input.className = 'rename-input';
   input.maxLength = 60;
-  input.value = settings.projectNames?.[projectKey] ?? '';
-  input.placeholder = detected || '표시 이름';
-  input.setAttribute('aria-label', '프로젝트 표시 이름 (비우면 감지된 이름)');
+  input.value = o.value;
+  input.placeholder = o.placeholder;
+  input.setAttribute('aria-label', o.aria);
+  if (o.list) input.setAttribute('list', o.list);
   input.onclick = (e) => e.stopPropagation();
   let done = false;
   const finish = (save: boolean) => {
     if (done) return;
     done = true;
-    if (save) {
-      const names = { ...(settings.projectNames ?? {}) };
-      const v = cleanName(input.value);
-      if (v) names[projectKey] = v; else delete names[projectKey];
-      settings = { ...settings, projectNames: names };
-    }
-    input.replaceWith(label); // before saving: the list is not rebuilt while a rename box is open
+    if (save) apply(cleanName(input.value));
+    input.replaceWith(label); // before saving: the list is not rebuilt while an edit box is open
     // Saving re-renders via the storage change; a cancel redraws what was skipped meanwhile.
     void (save ? chrome.storage.local.set({ settings }) : load());
   };

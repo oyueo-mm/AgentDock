@@ -97,3 +97,12 @@ describe('v0.11.0 settings in backups', () => {
     expect(plan.summary.settings).toBe(true);
   });
 });
+
+describe('v0.14.0 groups in backups', () => {
+  it('validates and merges groups per key', () => {
+    const r = parseBackup(JSON.stringify({ format: 'agentdock-backup', version: 1, settings: { projectGroups: { [P]: ' 업무\n', bad: 'x', [`${P}2`]: '' } } }));
+    expect(r.ok && r.data.settings).toEqual({ projectGroups: { [P]: '업무' } });
+    const plan = planRestore(data({ settings: { projectGroups: { [P]: '현재' } } }), data({ settings: { projectGroups: { [P]: '옛', [`${P}_2`]: '다른' } } }), 'merge');
+    expect(plan.settings.projectGroups).toEqual({ [P]: '현재', [`${P}_2`]: '다른' });
+  });
+});

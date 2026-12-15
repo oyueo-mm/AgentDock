@@ -68,3 +68,41 @@ export function toggleFocus(settings: Settings, projectKey: string): string[] {
   const keys = settings.focusKeys ?? [];
   return keys.includes(projectKey) ? keys.filter((k) => k !== projectKey) : [...keys, projectKey].slice(0, 50);
 }
+
+/** Group the given sessions by their project's group; ungrouped first, then groups by name. */
+export function groupSessions<T extends { sessionKey: string }>(settings: Pick<Settings, 'projectGroups'>, sessions: T[]): Array<{ group: string | null; items: T[] }> {
+  const groups = settings.projectGroups ?? {};
+  const by = new Map<string | null, T[]>();
+  for (const s of sessions) {
+    const g = groups[projectKeyOf(s.sessionKey)] || null;
+    by.set(g, [...(by.get(g) ?? []), s]);
+  }
+  const names = [...by.keys()].filter((g): g is string => g !== null).sort((a, b) => a.localeCompare(b));
+  return [...(by.has(null) ? [{ group: null, items: by.get(null)! }] : []), ...names.map((g) => ({ group: g, items: by.get(g)! }))];
+}
+
+/** Project keys in a group (from the settings, whether or not their sessions are open). */
+export function groupMembers(settings: Pick<Settings, 'projectGroups'>, group: string): string[] {
+  return Object.entries(settings.projectGroups ?? {}).filter(([, g]) => g === group).map(([k]) => k);
+}
+
+/** ★ on a group: focus every member, or unfocus them all when all are already focused. */
+export function toggleGroupFocus(settings: Settings, group: string): string[] {
+  const members = groupMembers(settings, group);
+  const keys = settings.focusKeys ?? [];
+  const all = members.length > 0 && members.every((k) => keys.includes(k));
+  return all ? keys.filter((k) => !members.includes(k)) : [...new Set([...keys, ...members])].slice(0, 50);
+}
+
+/** 🔔 on a group: every member moves to the next mode after the first member's current one. */
+export function cycleGroupMode(settings: Settings, group: string): Settings['alertModes'] {
+  const members = groupMembers(settings, group);
+  if (!members.length) return settings.alertModes;
+  const next = nextMode(modeFor(settings, members[0]!));
+  const modes = { ...settings.alertModes };
+  for (const k of members) {
+    for (const key of Object.keys(modes)) if (key !== k && projectKeyOf(key) === k) delete modes[key]; // threads follow the project
+    if (next === 'all') delete modes[k]; else modes[k] = next;
+  }
+  return modes;
+}

@@ -87,6 +87,8 @@ function cleanSettings(raw: unknown): Partial<Settings> {
       out.alertModes = Object.fromEntries(Object.entries(v).filter(([, m]) => m === 'all' || m === 'attention' || m === 'off').slice(0, 1000)) as Settings['alertModes'];
     } else if (k === 'focusKeys' && Array.isArray(v)) {
       out.focusKeys = [...new Set(v.filter((x): x is string => typeof x === 'string' && isKey(x)))].slice(0, 50);
+    } else if (k === 'projectGroups' && isObj(v)) {
+      out.projectGroups = Object.fromEntries(Object.entries(v).filter(([key]) => isKey(key)).map(([key, n]) => [key, cleanName(n)] as const).filter(([, n]) => n).slice(0, 1000));
     } else if (k === 'projectNames' && isObj(v)) {
       out.projectNames = Object.fromEntries(Object.entries(v).filter(([key]) => isKey(key)).map(([key, n]) => [key, cleanName(n)] as const).filter(([, n]) => n).slice(0, 1000));
     } else if (k === 'notifyOn' && isObj(v)) {
@@ -208,10 +210,12 @@ export function planRestore(current: BackupData, b: BackupData, mode: 'merge' | 
   const settings: Partial<Settings> = { ...b.settings, ...current.settings };
   // Per-project alert modes merge per key (current wins), so the backup's other projects are kept.
   if (b.settings.alertModes || current.settings.alertModes) settings.alertModes = { ...(b.settings.alertModes ?? {}), ...(current.settings.alertModes ?? {}) };
+  if (b.settings.projectGroups || current.settings.projectGroups) settings.projectGroups = { ...(b.settings.projectGroups ?? {}), ...(current.settings.projectGroups ?? {}) };
   if (b.settings.projectNames || current.settings.projectNames) settings.projectNames = { ...(b.settings.projectNames ?? {}), ...(current.settings.projectNames ?? {}) };
   const settingsAdded = Object.keys(b.settings).some((k) => !(k in current.settings))
     || Object.keys(b.settings.alertModes ?? {}).some((k) => !(k in (current.settings.alertModes ?? {})))
-    || Object.keys(b.settings.projectNames ?? {}).some((k) => !(k in (current.settings.projectNames ?? {})));
+    || Object.keys(b.settings.projectNames ?? {}).some((k) => !(k in (current.settings.projectNames ?? {})))
+    || Object.keys(b.settings.projectGroups ?? {}).some((k) => !(k in (current.settings.projectGroups ?? {})));
   return {
     settings,
     queue: [...current.queue, ...added].slice(0, MAX_QUEUE),
