@@ -33,3 +33,4 @@ Claude Code 웹 세션의 완료/승인 요청을 감지·알림하는 MV3 Chrom
 ## 문서 위치
 `docs/MASTER-ROADMAP.md`(단계) · `docs/BACKLOG.md` · `docs/DECISIONS.md` · `docs/NEXT_CHAT.md`(다음 스레드 인수인계) · `docs/LESSONS.md` · `docs/research/` · `docs/policies/`(보안·권한·토큰·브라우저 검증) · `docs/verification/` · `docs/integrations/`
 작업 종료 시 `NEXT_CHAT.md`를 갱신하고, 결정은 `DECISIONS.md`, 교훈은 `LESSONS.md`에 한 줄씩 추가.
+끝내기 전에 `docs/policies/session-end-checklist.md` 점검: 승인 범위 안에서 진행 가능한 백로그가 남아 있으면 이어서 진행한다(실행 정지 ≠ 개발 정지).

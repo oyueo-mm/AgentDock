@@ -11,6 +11,16 @@ export interface TaskScript {
   ci: CiOutcome[];
   reviews?: ('pass' | 'fail')[];
   files?: string[];
+  /** Asynchrony, in minutes after the dispatch (default 0 = within the same run). */
+  workerDelayMin?: number;
+  ciDelayMin?: number;
+  reviewDelayMin?: number;
+  /** Faults. Worker run indices (0 = start, 1 = first fix, …) that never push anything (crash, lost fire). */
+  workerLost?: number[];
+  /** Review run indices that never publish a verdict. */
+  reviewLost?: number[];
+  /** The merge job fails (e.g. branch protection, head moved): records `harness/merge` failure on the head. */
+  mergeFails?: boolean;
 }
 
 export interface SimStep {
@@ -28,6 +38,8 @@ export class SimWorld {
   private reviewRuns = new Map<string, number>();
   readonly trace: SimStep[] = [];
   readonly ended: string[] = [];
+  /** Effects of sessions/CI still running: applied once the clock reaches `at`. */
+  private pending: { at: number; apply: () => void }[] = [];
 
   constructor(
     private queue: Queue,
@@ -46,43 +58,71 @@ export class SimWorld {
   private iso(): string {
     return new Date(this.now).toISOString();
   }
-  private commit(task: string): PullFact['commits'][number] {
+  private later(delayMin: number | undefined, apply: () => void): void {
+    if (!delayMin) apply();
+    else this.pending.push({ at: this.now + delayMin * 60_000, apply });
+  }
+  /** Applies every effect that has finished by now (sessions pushing, CI completing, verdicts landing). */
+  settle(): void {
+    const due = this.pending.filter((p) => p.at <= this.now).sort((a, b) => a.at - b.at);
+    this.pending = this.pending.filter((p) => p.at > this.now);
+    for (const p of due) p.apply();
+  }
+  /** Worker run for `task`; returns null if this run is scripted to be lost. */
+  private workerRun(task: string): number | null {
     const run = this.workerRuns.get(task) ?? 0;
     this.workerRuns.set(task, run + 1);
-    const outcome = this.scripts[task]!.ci[Math.min(run, this.scripts[task]!.ci.length - 1)]!;
+    return this.scripts[task]!.workerLost?.includes(run) ? null : run;
+  }
+  private commit(task: string, run: number): PullFact['commits'][number] {
+    const sc = this.scripts[task]!;
+    const outcome = sc.ci[Math.min(run, sc.ci.length - 1)]!;
     const required = this.queue.tasks.find((t) => t.id === task)!.requiredChecks;
-    return { sha: this.sha(), checks: required.map((name) => ({ name, conclusion: outcome })), dispatchedAt: null };
+    const c: PullFact['commits'][number] = { sha: this.sha(), checks: required.map((name) => ({ name, conclusion: sc.ciDelayMin ? null : outcome })), dispatchedAt: null };
+    if (sc.ciDelayMin) this.later(sc.ciDelayMin, () => c.checks.forEach((k) => (k.conclusion = outcome)));
+    return c;
   }
 
   /** One Dispatch run: plan, then act like the merge/dispatch/record jobs and the sessions they start. */
   tick(): SchedulerResult {
+    this.settle();
     this.facts.now = this.iso();
     const r = schedule(this.queue, this.cfg, this.facts, this.experiment);
     this.trace.push({ at: this.iso(), decision: r.decision, experiment: r.experiment?.state });
     const d = r.decision;
     if (d.action === 'start') {
       this.facts.branches.push({ name: d.branch, sha: this.sha(), date: this.iso() }); // atomic claim
-      // the worker session opens a PR a few minutes later
-      this.facts.pulls.push({
-        number: ++this.prNo, state: 'open', merged: false, headRef: d.branch, sameRepo: true, createdAt: this.iso(),
-        commits: [this.commit(d.taskId)], files: this.scripts[d.taskId]!.files ?? ['docs/x.md'],
-      });
+      const run = this.workerRun(d.taskId);
+      const sc = this.scripts[d.taskId]!;
+      if (run !== null) {
+        this.later(sc.workerDelayMin, () =>
+          this.facts.pulls.push({
+            number: ++this.prNo, state: 'open', merged: false, headRef: d.branch, sameRepo: true, createdAt: this.iso(),
+            commits: [this.commit(d.taskId, run)], files: sc.files ?? ['docs/x.md'],
+          }),
+        );
+      }
     } else if (d.action === 'fix') {
       const pr = this.facts.pulls.find((p) => p.number === d.pr)!;
       pr.commits.at(-1)!.dispatchedAt = this.iso(); // harness/dispatch marker on the failing head
-      pr.commits.push(this.commit(d.taskId)); // worker pushes a fix commit
+      const run = this.workerRun(d.taskId);
+      if (run !== null) this.later(this.scripts[d.taskId]!.workerDelayMin, () => pr.commits.push(this.commit(d.taskId, run)));
     } else if (d.action === 'review') {
       const pr = this.facts.pulls.find((p) => p.number === d.pr)!;
       const head = pr.commits.at(-1)!;
       head.reviewDispatchedAt = this.iso();
       const n = this.reviewRuns.get(d.taskId) ?? 0;
       this.reviewRuns.set(d.taskId, n + 1);
-      const verdicts = this.scripts[d.taskId]!.reviews ?? ['pass'];
-      this.facts.reviews!.push({ taskId: d.taskId, sha: head.sha, verdict: verdicts[Math.min(n, verdicts.length - 1)]! });
+      const sc = this.scripts[d.taskId]!;
+      const verdicts = sc.reviews ?? ['pass'];
+      if (!sc.reviewLost?.includes(n)) {
+        this.later(sc.reviewDelayMin, () => this.facts.reviews!.push({ taskId: d.taskId, sha: head.sha, verdict: verdicts[Math.min(n, verdicts.length - 1)]! }));
+      }
     } else if (d.action === 'merge') {
       const pr = this.facts.pulls.find((p) => p.number === d.pr)!;
       if (pr.commits.at(-1)!.sha !== d.headSha) throw new Error('sha guard: head moved');
-      Object.assign(pr, { state: 'closed', merged: true });
+      if (this.scripts[d.taskId]!.mergeFails) pr.commits.at(-1)!.mergeFailedAt = this.iso();
+      else Object.assign(pr, { state: 'closed', merged: true });
     }
     const s = r.experiment;
     if (s && ['expired', 'exhausted', 'goal_reached'].includes(s.state) && s.id && !this.ended.includes(s.id)) {
@@ -97,7 +137,8 @@ export class SimWorld {
   run(steps: number, minutes = 30): this {
     for (let i = 0; i < steps; i++) {
       const r = this.tick();
-      if (r.decision.action !== 'merge') this.now += minutes * 60_000;
+      const merged = r.decision.action === 'merge' && !this.scripts[r.decision.taskId]?.mergeFails;
+      if (!merged) this.now += minutes * 60_000;
     }
     return this;
   }

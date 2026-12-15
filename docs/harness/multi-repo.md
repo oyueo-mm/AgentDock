@@ -30,9 +30,11 @@ node dist/harness-install.mjs --target ../YachtLab --repo <owner>/YachtLab \
 
 **계정 전체 예산**: 모든 저장소의 예약 작업 실행은 같은 구독 사용량과 계정 한도(예약·API 실행 시간당 100회)를 나눠 쓴다. 저장소별 `maxDispatchPerDay` 합계를 사용자가 정한 계정 일일 예산 이하로 유지하고, 그 표를 이 문서 아래에 기록한다. 추가 사용 크레딧·별도 유료 API는 계속 사용하지 않는다.
 
+현황 표는 `node packages/harness/dist/harness-cli.mjs fleet --repos oyueo-mm/AgentDock=.,owner/repo=../repo --budget 4`로 만든다(읽기 전용, 각 저장소의 `.harness/` 파일 기준). 실행 가능한 저장소의 하루 상한 합계가 계정 예산을 넘거나 정책 파일이 잘못되면 종료 코드 1. 이 도구는 아무 저장소도 켜거나 한도를 바꾸지 않는다.
+
 | 저장소 | 상태 | 하루 | 동시 | 자동 병합 |
 | --- | --- | --- | --- | --- |
-| AgentDock | 연속 실험(승인됨) | 4 | 1 | docs·tests·improvement, low |
+| AgentDock | 정지(STOP, 승인 없음) | 4 | 1 | docs·tests·improvement, low |
 | YachtLab | 미설치 | – | – | – |
 | MJU Find | 미설치 | – | – | – |
 | SnapPrompt | 미설치 | – | – | – |

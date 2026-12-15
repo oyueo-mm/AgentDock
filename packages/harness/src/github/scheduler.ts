@@ -176,8 +176,13 @@ export function deriveStatuses(queue: Queue, cfg: HarnessConfig, facts: GitHubFa
         const failing = v.kind === 'fail' ? v.failing : review?.verdict === 'fail' && v.kind === 'pass' ? ['review'] : null;
         if (failing) {
           if (head?.dispatchedAt) {
-            live = 'running';
-            st.reason = `fix round ${fixRounds} in progress on #${pr.number}`;
+            // A fix round that never pushed within the lease is stuck. Re-dispatching on the same head would not
+            // count as a new round (the marker is per commit), so fail closed instead of looping.
+            const stuck = now - Date.parse(head.dispatchedAt) >= cfg.claimLeaseHours * 3600_000;
+            live = stuck ? 'unknown' : 'running';
+            st.reason = stuck
+              ? `fix round ${fixRounds} on #${pr.number} pushed no commit within ${cfg.claimLeaseHours}h; user action needed`
+              : `fix round ${fixRounds} in progress on #${pr.number}`;
           } else if (fixRounds >= cfg.maxFixRounds) {
             live = 'failed';
             st.reason = `PR #${pr.number} still failing after ${fixRounds} fix rounds`;
