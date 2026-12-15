@@ -11,6 +11,7 @@
   <strong>AgentDock</strong>
   <span id="unread" class="pill" hidden></span>
   <button id="pause" class="ghost" title="알림 일시 중지 (감지·기록은 계속)">일시 중지</button>
+  <button id="compactBtn" class="ghost" title="간단히 보기: 세션을 한 줄로, 부가 도구 숨김 (알림은 그대로)" aria-pressed="false">▤</button>
   <button id="readAll" class="ghost" title="모든 알림 읽음 처리">모두 읽음</button>
 </header>
 <div id="pausedBar" class="paused" hidden><span id="pausedText"></span> <button id="resume" class="ghost">다시 켜기</button></div>
@@ -126,6 +127,7 @@
       <label>재알림 간격(분, 0=끔) <input type="number" id="renotifyMinutes" min="0" max="60" /></label>
       <label>재알림 최대 횟수 <input type="number" id="renotifyMax" min="1" max="10" /></label>
       <label><input type="checkbox" id="doNotDisturb" /> 방해 금지 (기록만, 알림·소리 없음)</label>
+      <label>화면 테마 <select id="theme"><option value="system">시스템 따라가기</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
       <label><input type="checkbox" id="skipWhenViewing" /> 지금 보고 있는 스레드·프로젝트는 알림 생략 (기록은 남음)</label>
       <fieldset>
         <legend>알림 받을 상태</legend>

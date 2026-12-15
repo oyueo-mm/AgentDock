@@ -896,6 +896,36 @@ await step('GitHub status: off by default (no repository calls), link form is no
   assert.deepEqual((await sw.evaluate(() => chrome.permissions.getAll())).origins.filter((o) => o.includes('github')), []);
   await panel.close();
 });
+await step('appearance: theme and compact view are panel-only, saved, and keep session rows', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('theme').closest('details').open = true; });
+  const bg = () => panel.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await panel.emulateMedia({ colorScheme: 'light' });
+  await panel.selectOption('#theme', 'dark');
+  await panel.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await bg(), 'rgb(30, 31, 34)');
+  await panel.selectOption('#theme', 'light');
+  await panel.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  await panel.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await bg(), 'rgb(255, 255, 255)');
+  await panel.selectOption('#theme', 'system');
+  await panel.waitForFunction(() => !('theme' in document.documentElement.dataset));
+  assert.equal(await bg(), 'rgb(30, 31, 34)');
+  const rows = await panel.locator('#sessions li').count();
+  await panel.click('#compactBtn');
+  await panel.waitForFunction(() => document.body.classList.contains('compact'));
+  assert.equal(await panel.locator('#sessions li').count(), rows);
+  assert.equal(await panel.isVisible('#queueBox'), false);
+  await waitFor('appearance saved', async () => JSON.stringify(await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => [r.settings.theme, r.settings.compact]))) === '["system",true]');
+  await panel.reload();
+  await panel.waitForFunction(() => document.body.dataset.ready === '1' && document.body.classList.contains('compact'));
+  await panel.click('#compactBtn');
+  await panel.waitForFunction(() => !document.body.classList.contains('compact'));
+  await panel.close();
+});
+
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

@@ -83,6 +83,7 @@ function cleanSettings(raw: unknown): Partial<Settings> {
       const [lo, hi] = NUM_RANGE[k] ?? [0, 1e9];
       (out as Record<string, unknown>)[k] = Math.min(hi, Math.max(lo, v));
     }
+    else if (k === 'theme' && (v === 'system' || v === 'light' || v === 'dark')) out.theme = v;
     else if (k === 'alertModes' && isObj(v)) {
       out.alertModes = Object.fromEntries(Object.entries(v).filter(([, m]) => m === 'all' || m === 'attention' || m === 'off').slice(0, 1000)) as Settings['alertModes'];
     } else if (k === 'focusKeys' && Array.isArray(v)) {
