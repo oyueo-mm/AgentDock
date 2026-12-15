@@ -43,9 +43,12 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'release/agentdock-*.zip'
+      - name: Verify the new attestations before publishing (official verifier, same constraints as the updater)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for f in release/agentdock-*.zip; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --deny-self-hosted-runners
+          done
       - name: Publish GitHub Release (pre-release while < 1.0)
         env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ steps.v.outputs.tag }}' }
         run: gh release create "$TAG" release/*.zip release/SHA256SUMS --target "$GITHUB_SHA" --title "AgentDock $TAG" --generate-notes --prerelease
-      - name: Check the published release the way the updater will
-        env: { AGENTDOCK_HOME: '${{ runner.temp }}/agentdock' }
-        run: node tools/updater/agentdock-update.mjs verify
