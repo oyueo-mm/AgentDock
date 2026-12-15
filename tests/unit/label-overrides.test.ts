@@ -15,6 +15,9 @@ describe('label overrides: validation', () => {
     expect(addPhrase(o, 'stop', 'x'.repeat(41)).ok).toBe(false);
     expect(addPhrase(o, 'running', 'Alpha, 진행').ok).toBe(false);
     expect(addPhrase(o, 'nope' as never, '진행').ok).toBe(false);
+    expect(addPhrase(o, 'approval', '확인').ok).toBe(false); // generic button words are refused
+    expect(addPhrase(o, 'stop', 'Cancel').ok).toBe(false);
+    expect(addPhrase(o, 'running', '완료').ok).toBe(true); // statuses are exact-match, so allowed
     for (let i = 0; i < 9; i++) { const x = addPhrase(o, 'stop', `멈춤${i}`); if (x.ok) o = x.overrides; }
     expect(addPhrase(o, 'stop', '하나 더').ok).toBe(false);
     expect(removePhrase(o, 'stop', '작업 멈추기').stop).toHaveLength(9);

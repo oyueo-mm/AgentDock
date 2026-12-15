@@ -22,14 +22,23 @@ let alive = true;
 // User-added detection labels from the diagnostics panel (local only); applied without a reload.
 let overrides: LabelOverrides | null = null;
 let rules: DomRule[] = rulesWithOverrides(null);
+let overridesSig = '';
 function setOverrides(raw: unknown) {
-  overrides = cleanOverrides(raw);
+  const next = cleanOverrides(raw);
+  const sig = JSON.stringify(next);
+  if (sig === overridesSig) return;
+  const hadRules = overridesSig !== '';
+  overridesSig = sig;
+  overrides = next;
   rules = rulesWithOverrides(overrides);
-  if (typeof schedule === 'function') schedule(); // re-check now, not at the next DOM change
+  // A rule change is not the run ending: start the page tracker over (as after a page freeze),
+  // so removing a phrase whose button is still on screen can never read as "completed".
+  if (hadRules) tracker = new DomStateTracker();
+  schedule(); // re-check now, not at the next DOM change
 }
 chrome.storage.local.get('labelOverrides').then((r) => setOverrides(r.labelOverrides)).catch(() => {});
 try {
-  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.labelOverrides) setOverrides(c.labelOverrides.newValue); });
+  chrome.storage.onChanged.addListener((c, area) => { if (alive && area === 'local' && c.labelOverrides) setOverrides(c.labelOverrides.newValue); });
 } catch { /* orphaned after an update */ }
 
 chrome.storage.local.get('settings').then((r) => {

@@ -25,6 +25,12 @@ export function normPhrase(raw: unknown): string {
   return typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
 }
 
+/** Words on countless unrelated buttons: as a button prefix they would mark every page working/approval. */
+const GENERIC = new Set([
+  'ok', 'yes', 'no', 'cancel', 'close', 'send', 'submit', 'continue', 'back', 'next', 'menu', 'more', 'copy', 'edit', 'delete', 'save', 'open', 'new', 'add', 'run', 'go', 'done',
+  '확인', '취소', '닫기', '보내기', '전송', '예', '아니요', '아니오', '계속', '뒤로', '다음', '메뉴', '더보기', '복사', '편집', '삭제', '저장', '열기', '새로 만들기', '추가', '실행', '완료',
+]);
+
 export type AddResult = { ok: true; overrides: LabelOverrides } | { ok: false; reason: string };
 
 export function addPhrase(o: LabelOverrides, kind: OverrideKind, raw: unknown): AddResult {
@@ -33,6 +39,7 @@ export function addPhrase(o: LabelOverrides, kind: OverrideKind, raw: unknown): 
   if (p.length < PHRASE_MIN) return { ok: false, reason: `${PHRASE_MIN}글자 이상 입력하세요` };
   if (p.length > PHRASE_MAX) return { ok: false, reason: `${PHRASE_MAX}글자 이하로 입력하세요` };
   if (/[,]/.test(p) && kind !== 'stop' && kind !== 'approval') return { ok: false, reason: '사이드바 상태 문구에는 쉼표를 넣지 마세요 (쉼표 뒤 부분만)' };
+  if ((kind === 'stop' || kind === 'approval') && GENERIC.has(p.toLowerCase())) return { ok: false, reason: '다른 버튼에도 흔한 문구라 쓸 수 없습니다. 버튼 문구 전체를 넣으세요' };
   const list = o[kind] ?? [];
   if (list.some((x) => x.toLowerCase() === p.toLowerCase())) return { ok: false, reason: '이미 추가된 문구입니다' };
   if (list.length >= PER_KIND_MAX) return { ok: false, reason: `종류마다 ${PER_KIND_MAX}개까지입니다` };

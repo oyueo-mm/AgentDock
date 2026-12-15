@@ -782,10 +782,17 @@ await step('diagnostics: an added stop label is detected live (no reload), remov
   await panel.fill('#ovPhrase', 'x');
   await panel.click('#ovAdd');
   await panel.waitForFunction(() => /2글자 이상/.test(document.getElementById('ovMsg').textContent));
-  await page.evaluate(() => document.getElementById('customStop').remove());
-  await waitFor('run ended', async () => (await sessState()) !== 'working');
+  // Removing the phrase while its button is still on screen is a rule change, not the run ending.
+  await page.evaluate(() => window.fake.reply('synthetic reply during the run')); // a reply arrived, too
+  await new Promise((r) => setTimeout(r, 1200)); // longer than the minimum working time
+  const alertsBefore = (await state()).alerts.filter((a) => a.sessionKey === key && a.state === 'completed').length;
   await panel.click('#ovClear');
   await panel.waitForFunction(() => document.querySelectorAll('#ovList li').length === 0);
+  await waitFor('not working', async () => (await sessState()) !== 'working');
+  await new Promise((r) => setTimeout(r, 1500)); // past the completion confirm delay
+  assert.notEqual(await sessState(), 'completed', 'rule change must not read as completed');
+  assert.equal((await state()).alerts.filter((a) => a.sessionKey === key && a.state === 'completed').length, alertsBefore, 'no completion alert');
+  await page.evaluate(() => document.getElementById('customStop').remove());
   const o = (await sw.evaluate(() => chrome.storage.local.get('labelOverrides'))).labelOverrides;
   assert.deepEqual(o.stop, []);
   await panel.close();
