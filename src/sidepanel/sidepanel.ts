@@ -334,6 +334,16 @@ function renderHistory(state: PersistedState) {
   $('unread').textContent = String(unread);
 }
 
+/** Theme and compact view are panel-only; they never change detection or alerts. */
+function applyAppearance() {
+  const t = settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  document.body.classList.toggle('compact', !!settings.compact);
+  const b = $('compactBtn');
+  b.classList.toggle('on', !!settings.compact);
+  b.setAttribute('aria-pressed', String(!!settings.compact));
+}
+
 function renderSettings() {
   ($('soundEnabled') as HTMLInputElement).checked = settings.soundEnabled;
   ($('volume') as HTMLInputElement).value = String(settings.volume);
@@ -342,6 +352,8 @@ function renderSettings() {
   renderFocusBar();
   ($('doNotDisturb') as HTMLInputElement).checked = settings.doNotDisturb;
   ($('skipWhenViewing') as HTMLInputElement).checked = settings.skipWhenViewing;
+  ($('theme') as HTMLSelectElement).value = settings.theme ?? 'system';
+  applyAppearance();
   document.querySelectorAll<HTMLInputElement>('[data-notify]').forEach((el) => {
     el.checked = settings.notifyOn[el.dataset.notify as keyof Settings['notifyOn']];
   });
@@ -356,6 +368,7 @@ async function saveSettings() {
     renotifyMax: ((n) => (Number.isFinite(n) && ($('renotifyMax') as HTMLInputElement).value !== '' ? Math.min(10, Math.max(1, Math.round(n))) : 5))(Number(($('renotifyMax') as HTMLInputElement).value)),
     doNotDisturb: ($('doNotDisturb') as HTMLInputElement).checked,
     skipWhenViewing: ($('skipWhenViewing') as HTMLInputElement).checked,
+    theme: ((v) => (v === 'light' || v === 'dark' ? v : 'system'))(($('theme') as HTMLSelectElement).value),
     notifyOn: { ...settings.notifyOn },
   };
   document.querySelectorAll<HTMLInputElement>('[data-notify]').forEach((el) => {
@@ -370,6 +383,7 @@ async function load() {
   lastDiag = r.diag;
   lastSessions = Object.values(r.state.sessions);
   await loadWorkspace(Object.values(r.state.sessions), r.settings);
+  applyAppearance();
   // Don't rebuild the list under an open rename box (state changes arrive every few seconds).
   if (!document.querySelector('.rename-input')) renderSessions(Object.values(r.state.sessions));
   renderHistory(r.state);
@@ -510,6 +524,12 @@ async function init() {
   ]);
   $('openAnalytics').onclick = openAnalytics;
   $('checkUpdate').onclick = () => { $('updateStatus').textContent = '확인 중…'; void send({ type: 'panel:check-update' }).then(load); };
+  $('theme').addEventListener('change', () => void saveSettings().then(applyAppearance));
+  $('compactBtn').onclick = () => {
+    settings = { ...settings, compact: !settings.compact };
+    applyAppearance();
+    void chrome.storage.local.set({ settings });
+  };
   $('readAll').onclick = () => void send({ type: 'panel:mark-all-read' }).then(load);
   $('copyDiag').onclick = () => void navigator.clipboard.writeText($('diag').textContent ?? '');
   $('reportMissed').onclick = () => void report('missed');
