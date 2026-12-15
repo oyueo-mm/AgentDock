@@ -36,7 +36,8 @@ describe('validateQueueFile', () => {
     const errs = validateQueueFile({ version: 1, tasks: [t] }, cfg);
     expect(errs).toContain('task x: unknown dependency nope');
     expect(errs).toContain('task x: acceptance must not be empty');
-    expect(errs.filter((e) => e.includes('overlaps protected path'))).toHaveLength(3);
+    expect(errs.filter((e) => e.includes('inside protected path'))).toHaveLength(2); // "packages/" is a parent: allowed
+    expect(validateQueueFile({ version: 1, tasks: [{ ...queue.tasks[0]!, allowedPaths: ['docs/'] }] }, cfg)).toEqual([]);
   });
   it('reports scheduler-level errors (cycles, bad ids)', () => {
     expect(validateQueueFile({ version: 1, tasks: [{ ...queue.tasks[0]!, id: 'Bad' }] }, cfg)[0]).toMatch(/invalid task id/);
@@ -52,6 +53,7 @@ describe('experiment approvals', () => {
     expect(validateExperimentFile(exp({ expiresAt: '2026-12-15T00:00:00Z' }), queue)).toContain('expiresAt must be after approvedAt');
     expect(validateExperimentFile(exp({ goalTasks: ['ghost'] }), queue)).toContain('goal task ghost is not in the queue');
     expect(validateExperimentFile(exp({ id: 'Exp 2' }), queue)).toContain('id must match a-z0-9- (max 48)');
+    expect(validateExperimentFile(exp({ approvedAt: '2026-12-16T00:00:00' }), queue)).toContain('approvedAt must be an ISO time'); // no timezone
   });
   it('newExperiment computes expiry from hours and refuses invalid input', () => {
     const e = newExperiment({ id: 'exp-3', approvedAt: '2026-12-16T09:00:00+09:00', hours: 24, maxDispatches: 3, goalTasks: [goal] }, queue);

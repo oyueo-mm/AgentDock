@@ -86,7 +86,9 @@ export class SimWorld {
     }
     const s = r.experiment;
     if (s && ['expired', 'exhausted', 'goal_reached'].includes(s.state) && s.id && !this.ended.includes(s.id)) {
-      this.ended.push(s.id); // record job: harness-state/<id>/<state>
+      this.ended.push(s.id);
+      // record job: ref harness-state/<id>/<state>, collected on the next run like the live workflow
+      this.facts.endedExperiments!.push({ id: s.id, state: s.state as 'expired' | 'exhausted' | 'goal_reached' });
     }
     return r;
   }

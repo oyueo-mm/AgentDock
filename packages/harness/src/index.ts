@@ -11,4 +11,5 @@ export { collectFacts, parseReviewRefs, REVIEW_PREFIX } from './github/collect.j
 export { checkScope, pathMatches, ALWAYS_PROTECTED } from './github/scope.js';
 export { evaluateExperiment, countDispatchesSince } from './github/experiment.js';
 export { validateConfig, validateQueueFile, validateExperimentFile, newExperiment, POLICY_CAPS } from './github/validate.js';
+export { experimentCapErrors } from './github/policy.js';
 export type { NewExperimentInput } from './github/validate.js';

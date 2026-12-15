@@ -24,7 +24,10 @@ import type { Experiment, GitHubFacts, HarnessConfig, Queue } from './types.js';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
-  return i > 0 ? process.argv[i + 1] : undefined;
+  if (i < 0) return undefined;
+  const v = process.argv[i + 1];
+  if (v === undefined || v.startsWith('--')) throw new Error(`--${name} needs a value`);
+  return v;
 }
 function need(name: string): string {
   const v = arg(name);
@@ -55,6 +58,7 @@ async function main(): Promise<void> {
     );
     const json = JSON.stringify(exp, null, 2) + '\n';
     const out = arg('out');
+    if (out && existsSync(out) && !process.argv.includes('--force')) throw new Error(`${out} exists; pass --force to replace it`);
     if (out) writeFileSync(out, json);
     else process.stdout.write(json);
     return;
