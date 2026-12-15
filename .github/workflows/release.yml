@@ -16,6 +16,10 @@ jobs:
   release:
     if: github.repository == 'oyueo-mm/AgentDock' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # signs the build provenance (Sigstore, keyless; free for public repos)
+      attestations: write  # stores it on GitHub, checkable with `gh attestation verify`
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -35,6 +39,10 @@ jobs:
         run: cd tools/updater && zip -q ../../release/agentdock-updater.zip setup.cmd agentdock-update.mjs lib.mjs agentdock-update.cmd README.md
       - name: Checksums (verified by tools/updater before installing)
         run: cd release && sha256sum agentdock-*.zip > SHA256SUMS && cat SHA256SUMS
+      - name: Build provenance (which workflow and commit built these files)
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: 'release/agentdock-*.zip'
       - name: Publish GitHub Release (pre-release while < 1.0)
         env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ steps.v.outputs.tag }}' }
         run: gh release create "$TAG" release/*.zip release/SHA256SUMS --target "$GITHUB_SHA" --title "AgentDock $TAG" --generate-notes --prerelease
