@@ -113,6 +113,9 @@ describe('buildReport over a simulated history', () => {
   it('status.json mode when stopped', () => {
     const s = toStatusFile(buildReport('o/r', q(task('a')), cfg(), { now: T0, stop: true, branches: [], pulls: [] }, null));
     expect(s).toMatchObject({ mode: 'stopped', run: 'stopped', experiment: null, next: 'a' });
+    // live config without an approval cannot run anything: mode says stopped, run says why
+    const na = toStatusFile(buildReport('o/r', q(task('a')), cfg(), { now: T0, stop: false, branches: [], pulls: [] }, null));
+    expect(na).toMatchObject({ mode: 'stopped', run: 'not_approved' });
     expect(s.stalls[0]).toMatchObject({ taskId: 'a', owner: 'user' });
   });
 });

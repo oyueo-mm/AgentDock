@@ -9,7 +9,7 @@ on:
   push:
     branches: [__BASE__]
   schedule:
-    - cron: '17,47 * * * *'
+    - cron: '__CRON__'
   workflow_dispatch:
     inputs:
       simulate_stop:

@@ -277,7 +277,8 @@ export function renderPeriodReport(rep: HarnessReport, period: 'daily' | 'weekly
   ];
   if (rep.stalls.length) {
     lines.push('', '## 정체', '', '| 작업 | 상태 | 경과(시간) | 원인 | 담당 | 조치 |', '| --- | --- | --- | --- | --- | --- |');
-    for (const s of rep.stalls) lines.push(`| ${s.taskId} | ${s.state} | ${s.hours ?? '-'} | ${s.cause} | ${s.owner} | ${s.action} |`);
+    const cell = (x: string) => x.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
+    for (const s of rep.stalls) lines.push(`| ${s.taskId} | ${s.state} | ${s.hours ?? '-'} | ${cell(s.cause)} | ${s.owner} | ${cell(s.action)} |`);
   }
   if (inWin.length) {
     lines.push('', '## 기록', '');
@@ -317,7 +318,8 @@ export function toStatusFile(rep: HarnessReport): HarnessStatusFile {
   const inDay = rep.timeline.filter((e) => AI_KINDS.has(e.kind) && Date.parse(e.at) > now - 24 * H).map((e) => Date.parse(e.at));
   // `usedToday` is the scheduler's rolling-24h count; the window frees one run when the oldest leaves it.
   const windowResetAt = rep.budget.usedLast24h > 0 && inDay.length ? new Date(Math.min(...inDay) + 24 * H).toISOString() : null;
-  const mode: HarnessStatusFile['mode'] = rep.run.state === 'stopped' || rep.run.state === 'disabled' ? 'stopped' : rep.run.state === 'dry_run' ? 'dry_run' : 'live';
+  // `live` only when AI runs can actually start; without a valid approval nothing runs → `stopped` (see `run` for why).
+  const mode: HarnessStatusFile['mode'] = rep.run.state === 'live' ? 'live' : rep.run.state === 'dry_run' ? 'dry_run' : 'stopped';
   const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 197)}...` : s);
   return {
     schema: 1,

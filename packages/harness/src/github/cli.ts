@@ -140,15 +140,18 @@ async function main(): Promise<void> {
     if (process.env.HARNESS_STOP) facts.stop = true;
     // Shared account budget: count AI runs of the last 24h in every listed repo (read-only; unreadable → fail closed).
     const fleetPath = arg('fleet');
-    if (fleetPath && existsSync(fleetPath)) {
+    if (fleetPath && !existsSync(fleetPath)) {
+      facts.fleet = { allow: false, reason: `${fleetPath} not found (gate requested; fail closed)` };
+    } else if (fleetPath) {
       const fleet = readJson<FleetConfig>(fleetPath);
       const usages: FleetUsage[] = [];
       for (const r of Array.isArray(fleet.repos) ? fleet.repos : []) {
         try {
           const f = r.repo.toLowerCase() === repo.toLowerCase()
             ? facts
-            : await collectFacts({ repo: r.repo, token, branchPrefix: cfg.branchPrefix, baseBranch: cfg.baseBranch });
-          usages.push({ repo: r.repo, usedLast24h: countDispatches(cfg, { ...f, now: facts.now }) });
+            : await collectFacts({ repo: r.repo, token, branchPrefix: r.branchPrefix ?? cfg.branchPrefix, baseBranch: r.baseBranch ?? cfg.baseBranch });
+          const rc = { ...cfg, branchPrefix: r.branchPrefix ?? cfg.branchPrefix };
+          usages.push({ repo: r.repo, usedLast24h: countDispatches(rc, { ...f, now: facts.now }) });
         } catch {
           usages.push({ repo: r.repo, usedLast24h: null });
         }

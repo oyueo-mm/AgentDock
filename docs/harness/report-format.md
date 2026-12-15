@@ -23,7 +23,7 @@
 
 ## status.json (schema 1, `HarnessStatusFile`)
 id·상태·숫자·시각만 담는다(제목·본문·로그·토큰·사용자 정보 없음).
-`schema`, `source: "github"`, `updatedAt`, `mode`(stopped|dry_run|live), `run`(위 6가지), `experiment {id, expiresAt, maxDispatches, used, state} | null`,
+`schema`, `source: "github"`, `updatedAt`, `mode`(stopped|dry_run|live — `live`는 실제로 실행 가능할 때만, 승인 없음·종료는 `stopped`), `run`(위 6가지), `experiment {id, expiresAt, maxDispatches, used, state} | null`,
 `tasks[{id, state(queued|running|awaiting_review|awaiting_merge|done|failed|blocked|unknown), pr, dependsOn, updatedAt}]`(최대 50),
 `budget {dayLimit, usedToday(롤링 24시간), windowResetAt}`, `stalls[{taskId, reason(≤200자), since, owner}]`(최대 50), `next`.
 상태 대응: pending·ready→queued, awaiting_approval·blocked→blocked, running·verifying·needs_fix→running, reviewing→awaiting_review, completed→done.

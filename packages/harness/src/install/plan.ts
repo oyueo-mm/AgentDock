@@ -77,13 +77,25 @@ export function buildConfig(o: InstallOptions): HarnessConfig {
   };
 }
 
+/**
+ * Per-repo schedule: two runs an hour at minutes derived from the repo name, so repositories that
+ * share an account budget rarely plan at the same moment (each repo's concurrency group is its own,
+ * so simultaneous plans could both see the same remaining budget).
+ */
+export function scheduleFor(repo: string): string {
+  let h = 0;
+  for (const ch of repo.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const m = 1 + (h % 29); // 1..29 and 31..59: never on the hour or half hour
+  return `${m},${m + 30} * * * *`;
+}
+
 export function planInstall(
   o: InstallOptions,
   assets: { dispatchTemplate: string; guardTemplate: string; cli: string; workerPrompt: string },
 ): InstallFile[] {
   if (!REPO_RE.test(o.repo)) throw new InstallError(`bad repo ${o.repo} (owner/name)`);
   if (o.baseBranch !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(o.baseBranch)) throw new InstallError('bad base branch');
-  for (const ph of ["github.repository == '__REPO__'", 'branches: [__BASE__]', '--ref __BASE__', 'heads/__BASE__']) {
+  for (const ph of ["github.repository == '__REPO__'", 'branches: [__BASE__]', '--ref __BASE__', 'heads/__BASE__', "cron: '__CRON__'"]) {
     if (!assets.dispatchTemplate.includes(ph)) throw new InstallError(`dispatch template lost placeholder ${ph}`);
   }
   for (const c of o.checks ?? []) if (!CHECK_RE.test(c)) throw new InstallError(`bad check name ${c}`);
@@ -105,7 +117,7 @@ export function planInstall(
   };
   const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n';
   return [
-    { path: '.github/workflows/harness-dispatch.yml', content: assets.dispatchTemplate.replaceAll('__REPO__', o.repo).replaceAll('__BASE__', cfg.baseBranch) },
+    { path: '.github/workflows/harness-dispatch.yml', content: assets.dispatchTemplate.replaceAll('__REPO__', o.repo).replaceAll('__BASE__', cfg.baseBranch).replaceAll('__CRON__', scheduleFor(o.repo)) },
     { path: '.github/workflows/harness-guard.yml', content: assets.guardTemplate },
     { path: '.harness/bin/harness-cli.mjs', content: assets.cli },
     { path: '.harness/config.json', content: json(cfg), keepExisting: true },

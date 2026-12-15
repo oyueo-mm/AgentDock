@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { countDispatches, fleetGate, validateFleetConfig, type Experiment, type FleetConfig, type HarnessConfig, type Queue, type QueueTask } from '../src/index.js';
 import { SimWorld } from './sim.js';
+import { scheduleFor } from '../src/install/plan.js';
 
 const fleet = (over: Partial<FleetConfig> = {}): FleetConfig => ({ version: 1, accountDailyBudget: 4, repos: [{ repo: 'o/a' }, { repo: 'o/b' }], ...over });
 
@@ -28,6 +29,8 @@ describe('fleetGate', () => {
     expect(validateFleetConfig(fleet({ repos: [{ repo: 'o/a' }, { repo: 'O/A' }] }))).toContain('duplicate repo O/A');
     expect(validateFleetConfig(fleet({ repos: [{ repo: 'bad name' }] }))[0]).toMatch(/invalid repo/);
     expect(validateFleetConfig(fleet({ repos: [{ repo: 'o/a', maxShare: 9 }] }))[0]).toMatch(/maxShare/);
+    expect(validateFleetConfig(fleet({ repos: [{ repo: 'o/a', baseBranch: 'master', branchPrefix: 'auto/' }] }))).toEqual([]);
+    expect(validateFleetConfig(fleet({ repos: [{ repo: 'o/a', branchPrefix: 'auto' }] }))[0]).toMatch(/branchPrefix/);
   });
 });
 
@@ -85,5 +88,22 @@ describe('shared budget in a two-repo simulation', () => {
   it('budget 0 stops every AI run in every repo', () => {
     const w = runFleet(fleet({ accountDailyBudget: 0 }), 6);
     expect(w['o/a'].dispatches() + w['o/b'].dispatches()).toBe(0);
+  });
+});
+
+describe('installer staggers schedules so fleet repos rarely plan at the same moment', () => {
+  it('deterministic per repo, never on :00/:30, spread across minutes', () => {
+    const repos = ['acme/YachtLab', 'acme/SnapPrompt', 'acme/MJU-Find', 'oyueo-mm/AgentDock'];
+    const crons = repos.map(scheduleFor);
+    expect(scheduleFor('acme/YachtLab')).toBe(crons[0]);
+    for (const c of crons) {
+      const [a, b] = c.split(' ')[0]!.split(',').map(Number);
+      expect(a).toBeGreaterThanOrEqual(1);
+      expect(a).toBeLessThanOrEqual(29);
+      expect(b).toBe(a! + 30);
+    }
+    // spread across the 29 slots (collisions are possible, which the documented overshoot bound covers)
+    const many = new Set(Array.from({ length: 100 }, (_, i) => scheduleFor(`owner/repo-${i}`)));
+    expect(many.size).toBeGreaterThanOrEqual(20);
   });
 });

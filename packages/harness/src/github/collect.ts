@@ -47,7 +47,7 @@ export async function collectFacts(o: CollectOptions): Promise<GitHubFacts> {
     const batch = (await get<Pull[]>(`${r}/pulls?state=all&base=${encodeURIComponent(o.baseBranch)}&per_page=100&page=${page}`))!;
     for (const p of batch) {
       if (!p.head.ref.startsWith(o.branchPrefix)) continue;
-      const sameRepo = p.head.repo?.full_name === o.repo;
+      const sameRepo = p.head.repo?.full_name?.toLowerCase() === o.repo.toLowerCase();
       const commits: CommitFact[] = [];
       if (sameRepo) {
         const cs = (await get<{ sha: string }[]>(`${r}/pulls/${p.number}/commits?per_page=100`))!;

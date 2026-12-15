@@ -17,7 +17,14 @@ export interface FleetConfig {
   version: 1;
   /** AI runs per rolling 24h across all listed repos. */
   accountDailyBudget: number;
-  repos: { repo: string; /** Optional per-repo ceiling inside the shared budget. */ maxShare?: number }[];
+  repos: {
+    repo: string;
+    /** Optional per-repo ceiling inside the shared budget. */
+    maxShare?: number;
+    /** That repo's harness settings, needed to count its runs. Default: the reading repo's own. */
+    baseBranch?: string;
+    branchPrefix?: string;
+  }[];
 }
 
 export interface FleetUsage {
@@ -47,6 +54,8 @@ export function validateFleetConfig(f: FleetConfig): string[] {
     if (typeof r?.repo !== 'string' || !REPO_RE.test(r.repo)) e.push(`invalid repo "${String(r?.repo)}"`);
     else if (seen.has(r.repo.toLowerCase())) e.push(`duplicate repo ${r.repo}`);
     else seen.add(r.repo.toLowerCase());
+    if (r.baseBranch !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(r.baseBranch)) e.push(`${r.repo}: invalid baseBranch`);
+    if (r.branchPrefix !== undefined && !/^[a-z0-9-]+\/$/.test(r.branchPrefix)) e.push(`${r.repo}: invalid branchPrefix`);
     if (r.maxShare !== undefined && !isInt(r.maxShare, 0, POLICY_CAPS.maxDispatchPerDay)) e.push(`${r.repo}: maxShare must be 0..${POLICY_CAPS.maxDispatchPerDay}`);
   }
   return e;
