@@ -13,11 +13,15 @@
  *   node dist/harness-cli.mjs experiment-new --queue .harness/queue.json --id exp-2 --hours 48 \
  *        --max 4 [--goal a,b] [--approved-at ISO] [--out .harness/experiment.json]
  *        (writes an approval file for the user to review and merge in a PR; it activates nothing itself)
+ *   node dist/harness-cli.mjs fleet --repos owner/a=../a,owner/b=../b --budget 4 [--facts-dir dir]
+ *        (read-only overview of every repo's harness state and the shared daily budget; exit 1 on problems.
+ *         facts files are optional: <facts-dir>/<owner>__<name>.json from `collect`)
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { collectFacts } from './collect.js';
 import { buildFirePayload, renderSummary } from './payload.js';
 import { checkScope } from './scope.js';
+import { renderFleet, summarizeFleet, type FleetRepo } from './fleet.js';
 import { newExperiment, validateConfig, validateExperimentFile, validateQueueFile } from './validate.js';
 import { parseBranch, schedule } from './scheduler.js';
 import type { Experiment, GitHubFacts, HarnessConfig, Queue } from './types.js';
@@ -61,6 +65,33 @@ async function main(): Promise<void> {
     if (out && existsSync(out) && !process.argv.includes('--force')) throw new Error(`${out} exists; pass --force to replace it`);
     if (out) writeFileSync(out, json);
     else process.stdout.write(json);
+    return;
+  }
+
+  if (cmd === 'fleet') {
+    const budget = Number(need('budget'));
+    if (!Number.isInteger(budget) || budget < 0) throw new Error('--budget must be a non-negative integer');
+    const factsDir = arg('facts-dir');
+    const repos: FleetRepo[] = need('repos').split(',').filter(Boolean).map((spec) => {
+      const eq = spec.indexOf('=');
+      if (eq <= 0) throw new Error(`--repos entry must be owner/name=path: ${spec}`);
+      const repo = spec.slice(0, eq);
+      const dir = spec.slice(eq + 1).replace(/[\\/]+$/, '') || '.';
+      if (spec.slice(eq + 1) === '/' ) throw new Error(`--repos path must be a repository checkout: ${spec}`);
+      const opt = <T>(f: string): T | null => (existsSync(`${dir}/.harness/${f}`) ? readJson<T>(`${dir}/.harness/${f}`) : null);
+      const factsPath = factsDir ? `${factsDir}/${repo.replace('/', '__')}.json` : null;
+      return {
+        repo,
+        cfg: opt<HarnessConfig>('config.json'),
+        queue: opt<Queue>('queue.json'),
+        experiment: opt<Experiment>('experiment.json'),
+        stop: existsSync(`${dir}/.harness/STOP`),
+        facts: factsPath && existsSync(factsPath) ? readJson<GitHubFacts>(factsPath) : undefined,
+      };
+    });
+    const summary = summarizeFleet(repos, budget);
+    process.stdout.write(renderFleet(summary));
+    if (summary.problems.length) process.exit(1);
     return;
   }
 

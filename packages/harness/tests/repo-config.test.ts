@@ -88,6 +88,7 @@ describe('workflows', () => {
   it('dispatch and merge re-check the approval right before acting; experiment end is recorded', () => {
     expect(dispatch.match(/name: Re-check approval right before acting/g)).toHaveLength(2);
     expect(dispatch.match(/\.enabled == true and \.mode == "live"/g)).toHaveLength(2);
+    expect(dispatch.match(/\[ "\$now_sha" = "\$POLICY_SHA" \]/g)).toHaveLength(2); // caps validated at plan time, unchanged at act time
     expect(dispatch).toContain('--experiment .harness/experiment.json');
     expect(dispatch).toContain("if: failure() && steps.merge.outcome == 'failure'");
     expect(dispatch).toContain('refs/heads/harness-state/$EXP_ID/$EXP_STATE');

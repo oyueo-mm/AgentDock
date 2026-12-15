@@ -36,6 +36,7 @@ jobs:
       live: ${{ steps.plan.outputs.live }}
       exp_id: ${{ steps.plan.outputs.exp_id }}
       exp_state: ${{ steps.plan.outputs.exp_state }}
+      policy_sha: ${{ steps.plan.outputs.policy_sha }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -59,6 +60,8 @@ jobs:
           echo "live=$(jq -r .live decision.json)" >> "$GITHUB_OUTPUT"
           echo "exp_id=$(jq -r '.experiment.id // ""' decision.json)" >> "$GITHUB_OUTPUT"
           echo "exp_state=$(jq -r '.experiment.state // ""' decision.json)" >> "$GITHUB_OUTPUT"
+          # fingerprint of the exact policy the plan validated (caps, queue, approval); acting jobs require the base branch to match it
+          echo "policy_sha=$({ cat .harness/config.json .harness/queue.json; cat .harness/experiment.json 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: harness-decision
@@ -83,6 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXP_ID: ${{ needs.plan.outputs.exp_id }}
+          POLICY_SHA: ${{ needs.plan.outputs.policy_sha }}
         run: |
           set -euo pipefail
           r="repos/$GITHUB_REPOSITORY"
@@ -95,6 +99,8 @@ jobs:
           [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
           expires=$(jq -r .expiresAt <<<"$exp")
           [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
+          now_sha=$(set -e; { gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/config.json?ref=__BASE__"; gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/queue.json?ref=__BASE__"; gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/experiment.json?ref=__BASE__"; } | sha256sum | cut -d' ' -f1)
+          [ -n "$POLICY_SHA" ] && [ "$now_sha" = "$POLICY_SHA" ] || { echo "::error::config.json, queue.json or experiment.json differ from what was planned"; exit 1; }
           echo "approval $EXP_ID valid until $expires"
       - name: Merge exactly the verified commit
         id: merge
@@ -133,6 +139,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXP_ID: ${{ needs.plan.outputs.exp_id }}
+          POLICY_SHA: ${{ needs.plan.outputs.policy_sha }}
         run: |
           set -euo pipefail
           r="repos/$GITHUB_REPOSITORY"
@@ -145,6 +152,8 @@ jobs:
           [ "$(jq -r '.enabled == true and .mode == "live"' <<<"$cfg")" = true ] || { echo "::error::harness disabled or not live in config.json"; exit 1; }
           expires=$(jq -r .expiresAt <<<"$exp")
           [ "$(date -u +%s)" -lt "$(date -u -d "$expires" +%s)" ] || { echo "::error::experiment approval expired at $expires"; exit 1; }
+          now_sha=$(set -e; { gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/config.json?ref=__BASE__"; gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/queue.json?ref=__BASE__"; gh api -H 'Accept: application/vnd.github.raw' "$r/contents/.harness/experiment.json?ref=__BASE__"; } | sha256sum | cut -d' ' -f1)
+          [ -n "$POLICY_SHA" ] && [ "$now_sha" = "$POLICY_SHA" ] || { echo "::error::config.json, queue.json or experiment.json differ from what was planned"; exit 1; }
           echo "approval $EXP_ID valid until $expires"
       - name: Check fire secrets
         env:
