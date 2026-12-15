@@ -140,6 +140,18 @@ function startRename(label: HTMLElement, projectKey: string, detected: string) {
   input.select();
 }
 
+/** Reload an existing Claude Code tab (its detector may be asleep or orphaned), else open one. */
+async function reconnectClaudeTab() {
+  const [t] = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+  if (t?.id !== undefined) {
+    await chrome.tabs.reload(t.id);
+    await chrome.tabs.update(t.id, { active: true });
+    if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+  } else {
+    await chrome.tabs.create({ url: 'https://claude.ai/code' });
+  }
+}
+
 /** Why alerts might not arrive (no Claude Code tab, sidebar closed, unknown, very long runs). */
 function renderHealth(st: PersistedState) {
   const hints = healthHints(st.watch, Object.values(st.sessions), Date.now(), (s) => displayLabel(settings, s.sessionKey, s.label));
@@ -151,8 +163,9 @@ function renderHealth(st: PersistedState) {
     li.textContent = h.text;
     if (h.id === 'no-tab') {
       const b = document.createElement('button');
-      b.textContent = 'Claude Code 열기';
-      b.onclick = () => void chrome.tabs.create({ url: 'https://claude.ai/code' });
+      b.textContent = 'Claude Code 탭 다시 연결';
+      b.title = '열린 Claude Code 탭이 있으면 새로 고치고, 없으면 새로 엽니다';
+      b.onclick = () => void reconnectClaudeTab();
       li.append(' ', b);
     } else if (h.sessionKey) {
       const key = h.sessionKey;

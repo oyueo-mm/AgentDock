@@ -24,11 +24,11 @@ export function healthHints(watch: WatchInfo | undefined, sessions: SessionRecor
   const out: HealthHint[] = [];
   const pageFresh = !!watch && now - watch.pageAt <= WATCH_STALE_MS;
   if (!pageFresh) {
-    out.push({ id: 'no-tab', level: 'warn', text: '열린 Claude Code 탭이 없어 감지가 멈춰 있습니다. claude.ai/code 탭을 하나 열어 두세요(최소화해도 됩니다).' });
+    out.push({ id: 'no-tab', level: 'warn', text: '응답하는 Claude Code 탭이 없어 감지가 멈춰 있습니다. 탭이 열려 있다면 새로 고침하고(절전된 탭은 감지하지 않음), 없다면 claude.ai/code 탭을 하나 열어 두세요(최소화해도 됩니다).' });
     return out; // everything else follows from this
   }
   if (!watch || now - watch.sidebarAt > WATCH_STALE_MS) {
-    out.push({ id: 'no-sidebar', level: 'info', text: 'Claude Code 왼쪽 사이드바가 닫혀 있어 다른 프로젝트를 볼 수 없습니다. 사이드바를 펼쳐 두면 탭 하나로 모든 프로젝트를 감시합니다.' });
+    out.push({ id: 'no-sidebar', level: 'info', text: '사이드바의 프로젝트 목록을 읽지 못하고 있어 다른 프로젝트는 감시되지 않습니다. 사이드바가 닫혀 있다면 펼쳐 두세요(탭 하나로 모든 프로젝트 감시).' });
   }
   const unknown = sessions.filter((s) => s.state === 'unknown');
   if (unknown.length) {

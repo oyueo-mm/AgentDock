@@ -817,7 +817,7 @@ await step('health hints: none while watched; "no tab" warning and long-run hint
   await edit({ sessions: { [LR]: { sessionKey: LR, state: 'working', ageMs: 70 * 60000, label: 'Long run', url: 'https://claude.ai/code/session_longrun', confidence: 'high', evidence: 'x', source: 'dom-rule', acknowledged: true } } });
   await panel.waitForFunction(() => [...document.querySelectorAll('#health li')].some((l) => /'Long run' 작업 중 7\d분째/.test(l.textContent)));
   await edit({ watchAgeMs: 10 * 60000 });
-  await panel.waitForFunction(() => { const l = document.querySelectorAll('#health li'); return l.length === 1 && l[0].className === 'hint-warn' && /Claude Code 열기/.test(l[0].textContent); });
+  await panel.waitForFunction(() => { const l = document.querySelectorAll('#health li'); return l.length === 1 && l[0].className === 'hint-warn' && /Claude Code 탭 다시 연결/.test(l[0].textContent); });
   await edit({ sessions: { [LR]: null }, watchAgeMs: 0 });
   await panel.waitForFunction(() => document.getElementById('health').hidden);
   await panel.close();
