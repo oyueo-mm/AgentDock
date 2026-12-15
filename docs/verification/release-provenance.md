@@ -7,6 +7,7 @@ v0.16.1 이후 릴리스부터 `release.yml`이 `actions/attest-build-provenance
 ## 확인 방법 (선택, 사용자 PC에서)
 ```
 gh attestation verify agentdock-X.Y.Z.zip --repo oyueo-mm/AgentDock
+gh attestation verify agentdock-updater.zip --repo oyueo-mm/AgentDock
 ```
 GitHub 웹: 저장소 → Actions → Attestations 에서도 확인 가능.
 
