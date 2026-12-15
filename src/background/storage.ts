@@ -1,3 +1,4 @@
+import type { WatchInfo } from '../core/health';
 import type { AlertRecord, SessionRecord, SessionState, Settings, UsageSnapshot } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import type { ProjectSignalState } from '../core/project-signal';
@@ -14,6 +15,10 @@ export interface PersistedState {
   heartbeats: Record<string, number>;
   lastAlertAt: Record<string, number>;
   lastAlertKey?: Record<string, string>;
+  /** v0.11.0: alerts stopped under the old fixed limit (count 5) were moved to RENOTIFY_DONE. */
+  renotifyMigrated?: boolean;
+  /** Last report from any Claude Code page, and from one that could see the sidebar (health hints). */
+  watch?: WatchInfo;
   usage?: UsageSnapshot;
   /** Per project/session sidebar signal generations (alert identity across tabs, reloads and updates). */
   projectSignals?: Record<string, ProjectSignalState>;
@@ -66,7 +71,7 @@ export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | 
 }
 
 export function mergeSettings(p?: Partial<Settings>): Settings {
-  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) } };
+  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) }, focusKeys: Array.isArray(p?.focusKeys) ? [...p.focusKeys] : [], projectNames: { ...(p?.projectNames ?? {}) }, projectGroups: { ...(p?.projectGroups ?? {}) } };
 }
 
 export async function getSettings(): Promise<Settings> {

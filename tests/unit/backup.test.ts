@@ -79,3 +79,30 @@ describe('restore plan', () => {
     expect(p.workspaces).toEqual(bak.workspaces);
   });
 });
+
+describe('v0.11.0 settings in backups', () => {
+  it('keeps valid focus keys, names and renotify limit; drops the rest', () => {
+    const r = parseBackup(JSON.stringify({
+      format: 'agentdock-backup', version: 1,
+      settings: { renotifyMax: 50, focusKeys: [P, 'https://evil', P, 3], projectNames: { [P]: ' 결제\n서비스 ', other: 'x', [`${P}2`]: '   ' } },
+    }));
+    expect(r.ok && r.data.settings).toEqual({ renotifyMax: 10, focusKeys: [P], projectNames: { [P]: '결제 서비스' } });
+  });
+  it('merge keeps current names per key and adds the backup\'s other names', () => {
+    const Q = `${P}_2`;
+    const cur = data({ settings: { projectNames: { [P]: '내 이름' } } });
+    const bk = data({ settings: { projectNames: { [P]: '옛 이름', [Q]: '다른' } } });
+    const plan = planRestore(cur, bk, 'merge');
+    expect(plan.settings.projectNames).toEqual({ [P]: '내 이름', [Q]: '다른' });
+    expect(plan.summary.settings).toBe(true);
+  });
+});
+
+describe('v0.14.0 groups in backups', () => {
+  it('validates and merges groups per key', () => {
+    const r = parseBackup(JSON.stringify({ format: 'agentdock-backup', version: 1, settings: { projectGroups: { [P]: ' 업무\n', bad: 'x', [`${P}2`]: '' } } }));
+    expect(r.ok && r.data.settings).toEqual({ projectGroups: { [P]: '업무' } });
+    const plan = planRestore(data({ settings: { projectGroups: { [P]: '현재' } } }), data({ settings: { projectGroups: { [P]: '옛', [`${P}_2`]: '다른' } } }), 'merge');
+    expect(plan.settings.projectGroups).toEqual({ [P]: '현재', [`${P}_2`]: '다른' });
+  });
+});

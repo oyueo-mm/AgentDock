@@ -227,6 +227,7 @@ await step('no duplicate tab when focusing an open session', async () => {
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const before = ctx.pages().length;
   const stBefore = (await state()).sessions[key].state;
   await panel.evaluate((k) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: k }), key);
@@ -244,6 +245,7 @@ await step('manual update check: newer release shown, no credentials sent', asyn
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const u = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:check-update' }));
   if (releaseRequests === 0) throw new Error('release request not intercepted (route did not apply to SW fetch)');
   assert.equal(u.available, true);
@@ -263,6 +265,7 @@ await step('workspace: link quick-switch reuses its tab, palette runs it, queue 
   const panel = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   await panel.goto(`chrome-extension://${extId}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const n0 = ctx.pages().length;
   const opened = ctx.waitForEvent('page');
   const r1 = await panel.evaluate((url) => chrome.runtime.sendMessage({ type: 'panel:open-link', url }), LINK);
@@ -296,6 +299,7 @@ await step('IdeaDock backup import: local only, links ideas to projects, adds dr
   const requests = [];
   panel.on('request', (r) => { if (!r.url().startsWith('chrome-extension://')) requests.push(r.url()); });
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.locator('#ideaBox summary').click();
   await panel.setInputFiles('#iFile', new URL('../tests/fixtures/ideadock-backup-v2.json', import.meta.url).pathname);
   await panel.waitForSelector('#ideas li[data-idea="i1"]', { timeout: 3000 });
@@ -328,6 +332,7 @@ await step('alert names the exact thread and opens it on click', async () => {
   assert.equal(a.targetUrl, 'https://claude.ai/code/project/chan_fakeA?thread=t7');
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const opened = ctx.waitForEvent('page');
   await panel.evaluate((x) => chrome.runtime.sendMessage({ type: 'panel:focus', sessionKey: x.k, targetUrl: x.u }), { k: PK, u: a.targetUrl });
   const tp = await opened;
@@ -417,6 +422,7 @@ await step('missed-alert guard: approval in a background tab alerts even with sk
 await step('wrong-alert report: marks the alert and copies grounds without names/URLs', async () => {
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   const target = (await state()).alerts.at(-1);
   const r = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'panel:report', feedback: 'nothing-to-do', alertId: id }), target.id);
   assert.ok(r.ok);
@@ -442,6 +448,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await sw.evaluate(() => chrome.storage.local.set({ queue: [] }));
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.waitForSelector('li');
   await panel.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
   const opened = ctx.waitForEvent('page', { timeout: 10_000 }).catch(() => null);
@@ -529,6 +536,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await panel.close();
   const panel2 = await ctx.newPage();
   await panel2.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel2.waitForFunction(() => document.body.dataset.ready === '1');
   await panel2.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; }));
   await panel2.waitForSelector('#queue li button:has-text("이미지 복사")');
   const blobs = await panel2.evaluate(async (id) => new Promise((res) => {
@@ -550,6 +558,7 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await sw.evaluate(() => chrome.storage.local.set({ queue: [], snapAckLedger: [] }));
   const cleanup = await ctx.newPage();
   await cleanup.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await cleanup.waitForFunction(() => document.body.dataset.ready === '1');
   await cleanup.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('agentdock-snap'); r.onsuccess = r.onerror = r.onblocked = () => res(); }));
   await cleanup.close();
 });
@@ -558,6 +567,7 @@ await step('workspace: save open Claude tabs, reopen only the missing ones', asy
   await extra.goto('https://claude.ai/code/session_ws_extra');
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.evaluate(() => { document.getElementById('dataBox').open = true; });
   await panel.fill('#wsName', '테스트 공간');
   await panel.click('#wsSave');
@@ -577,6 +587,146 @@ await step('workspace: save open Claude tabs, reopen only the missing ones', asy
   await np.close(); await panel.close();
   await sw.evaluate(() => chrome.storage.local.remove('workspaces'));
 });
+await step('focus mode (★) silences other projects, rename (✎) names alerts and the list', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.waitForSelector('#sessions li, #quiet li');
+  await panel.evaluate(() => { document.getElementById('quietBox').open = true; });
+  const row = panel.locator('#sessions li, #quiet li', { hasText: 'E2E fake session' }).first();
+  await row.hover(); await row.locator('button.focus').click();
+  await waitFor('focus saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.focusKeys?.includes('claude-code-web:session_e2e1'));
+  await panel.waitForFunction(() => !document.getElementById('focusBar').hidden && /1개만 알림/.test(document.getElementById('focusText').textContent));
+  // Another project finishing: recorded, but no system notification.
+  const before = (await notifIds()).length;
+  const alertsBefore = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('c', async () => (await state()).sessions[PK]?.state === 'completed');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await state()).alerts.length, alertsBefore + 1, 'still recorded');
+  assert.equal((await notifIds()).length, before, 'unfocused project: no system notification');
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('read', async () => (await state()).sessions[PK]?.state === 'idle');
+  // Rename inline; the list and the next alert use the name.
+  await row.hover(); await row.locator('button.rename').click();
+  await panel.fill('.rename-input', '  내 세션\n ');
+  await panel.press('.rename-input', 'Enter');
+  await waitFor('name saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.projectNames?.['claude-code-web:session_e2e1'] === '내 세션');
+  await panel.waitForFunction(() => [...document.querySelectorAll('#sessions .label, #quiet .label')].some((e) => e.textContent === '내 세션'));
+  await page.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('approval', async () => (await sessState()) === 'needs_approval');
+  const a = await waitFor('alert', async () => (await state()).alerts.findLast((x) => x.sessionKey === 'claude-code-web:session_e2e1' && x.state === 'needs_approval'));
+  assert.equal(a.label, '내 세션');
+  assert.ok((await notifIds()).some((id) => id === a.id), 'focused project still notifies');
+  await page.evaluate(() => { window.fake.approval(false); window.fake.working(false); });
+  await waitFor('done', async () => (await sessState()) !== 'needs_approval');
+  // Empty restores the detected name; focus off button clears focus.
+  const named = panel.locator('#sessions li, #quiet li', { hasText: '내 세션' }).first();
+  await named.hover(); await named.locator('button.rename').click();
+  await panel.fill('.rename-input', '');
+  await panel.press('.rename-input', 'Enter');
+  await waitFor('name cleared', async () => !(await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.projectNames?.['claude-code-web:session_e2e1']);
+  await panel.click('#focusOff');
+  await waitFor('focus off', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.focusKeys.length === 0);
+  await panel.close();
+});
+await step('project groups: assign via ▦, group ★/🔔 apply to all members, collapsed group still shows what needs attention', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('quietBox').open = true; });
+  const settingsNow = async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings;
+  const assign = async (k, group) => {
+    const row = panel.locator(`li[data-key="${k}"]`).first();
+    await row.hover(); await row.locator('button.group').click();
+    await panel.fill('.rename-input', group);
+    await panel.press('.rename-input', 'Enter');
+  };
+  await assign(key, ' 업무 ');
+  await waitFor('grouped', async () => (await settingsNow()).projectGroups?.[key] === '업무');
+  await assign(PK, '업무');
+  await waitFor('grouped 2', async () => (await settingsNow()).projectGroups?.[PK] === '업무');
+  // Threads of a grouped project follow it, so the header counts them too.
+  await panel.waitForFunction(() => [...document.querySelectorAll('.group-head')].some((h) => /업무 \(\d+\)/.test(h.textContent)));
+  assert.equal(await panel.evaluate(() => document.querySelectorAll('#groupNames option').length), 1, 'existing group offered');
+  const head = panel.locator('.group-head', { hasText: '업무' }).first();
+  await head.locator('button.gfocus').click();
+  await waitFor('group focus', async () => { const f = (await settingsNow()).focusKeys; return f.includes(key) && f.includes(PK); });
+  await head.locator('button.gmode').click();
+  await waitFor('group mode', async () => { const m = (await settingsNow()).alertModes; return m[key] === 'attention' && m[PK] === 'attention'; });
+  // Collapse: members hidden, but an approval inside is still announced on the header.
+  await panel.locator('.group-head', { hasText: '업무' }).first().click();
+  await panel.waitForFunction((k) => !document.querySelector(`li[data-key="${k}"]`), key);
+  await page.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('approval', async () => (await sessState()) === 'needs_approval');
+  await panel.waitForFunction(() => [...document.querySelectorAll('.group-head')].some((h) => /확인 필요 1/.test(h.textContent)));
+  await page.evaluate(() => { window.fake.approval(false); window.fake.working(false); });
+  await waitFor('resolved', async () => (await sessState()) !== 'needs_approval');
+  // Cleanup: expand, clear groups, focus and modes.
+  await panel.evaluate(() => localStorage.removeItem('ad.collapsedGroups'));
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((r) => chrome.storage.local.set({ settings: { ...r.settings, projectGroups: {}, focusKeys: [], alertModes: {} } })));
+  await panel.close();
+});
+await step('renotify max: setting saved from the panel and clamped to 1..10', async () => {
+  const r = await sw.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    return settings.renotifyMax;
+  });
+  assert.equal(r ?? 5, 5, 'default 5');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('renotifyMax').closest('details').open = true; });
+  await panel.fill('#renotifyMax', '2');
+  await panel.dispatchEvent('#renotifyMax', 'change');
+  await waitFor('saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.renotifyMax === 2);
+  await panel.fill('#renotifyMax', '99');
+  await panel.dispatchEvent('#renotifyMax', 'change');
+  await waitFor('clamped', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.renotifyMax === 10);
+  await panel.close();
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((x) => chrome.storage.local.set({ settings: { ...x.settings, renotifyMax: 5 } })));
+});
+await step('side by side: tiles open pages into separate windows without reloading them; opens missing ones', async () => {
+  await page.evaluate(() => { window.__tileMarker = 42; });
+  const other = await ctx.newPage(); // shares a window with the test page if Chrome puts it there
+  await other.goto('https://claude.ai/code/session_tile_b');
+  // The same call the panel's buttons make. Playwright emulates window.screen (1280x720) while headless
+  // Chrome's real display is 800x600, so the test passes the real display as the work area.
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  const res = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:tile', urls: ['https://claude.ai/code/session_e2e1', 'https://claude.ai/code/session_tile_b', 'https://claude.ai/code/session_tile_c', 'https://evil.example/'], area: { left: 0, top: 0, width: 800, height: 600 } }));
+  assert.deepEqual(res, { tiled: 3, opened: 1, unplaced: 0 });
+  // Playwright resizes a newly opened page to its emulated viewport once it attaches, so tile again
+  // after it loaded: the second run reuses all three windows and opens nothing.
+  const np = ctx.pages().find((p) => p.url().includes('session_tile_c')) ?? await ctx.waitForEvent('page');
+  await np.waitForLoadState().catch(() => {});
+  await new Promise((r) => setTimeout(r, 500));
+  const res2 = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:tile', urls: ['https://claude.ai/code/session_e2e1', 'https://claude.ai/code/session_tile_b', 'https://claude.ai/code/session_tile_c'], area: { left: 0, top: 0, width: 800, height: 600 } }));
+  assert.deepEqual(res2, { tiled: 3, opened: 0, unplaced: 0 });
+  await panel.close();
+  const wins = await sw.evaluate(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
+    const out = {};
+    for (const t of tabs) {
+      const w = await chrome.windows.get(t.windowId, { populate: false });
+      const n = (await chrome.tabs.query({ windowId: t.windowId })).length;
+      out[new URL(t.url || t.pendingUrl).pathname] = { win: t.windowId, n, left: w.left, top: w.top, width: w.width, height: w.height };
+    }
+    return out;
+  });
+  const a = wins['/code/session_e2e1'], b = wins['/code/session_tile_b'], c = wins['/code/session_tile_c'];
+  assert.ok(a && b && c, JSON.stringify(wins));
+  assert.equal(new Set([a.win, b.win, c.win]).size, 3, 'one window each');
+  assert.ok([a, b, c].every((w) => w.n === 1), 'each tile window holds only its page');
+  // 800x600 is not wide enough for three columns: two on top, one full-width below.
+  assert.deepEqual([a, b, c].map(({ left, top, width, height }) => [left, top, width, height]), [[0, 0, 400, 300], [400, 0, 400, 300], [0, 300, 800, 300]]);
+  assert.equal(await page.evaluate(() => window.__tileMarker), 42, 'tiled page was not reloaded');
+  assert.equal(page.url(), 'https://claude.ai/code/session_e2e1');
+  for (const p of ctx.pages()) if (/session_tile_[bc]/.test(p.url())) await p.close();
+});
 await step('backup: file has settings/queue/links/workspace (+images), no history; restore merge, replace, undo', async () => {
   const host = new URL(sw.url()).host;
   const PKB = 'claude-code-web:/code/project/chan_BACKUP';
@@ -587,6 +737,7 @@ await step('backup: file has settings/queue/links/workspace (+images), no histor
   }), PKB);
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
   await panel.evaluate(() => new Promise((res) => {
     const r = indexedDB.open('agentdock-snap', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('images');
@@ -658,6 +809,68 @@ await step('analytics: real alerts are counted (incl. response time) and shown; 
   assert.equal(await ap.locator('#dailyTable tbody tr').count(), 30);
   assert.deepEqual(requests, [], 'analytics page makes no requests');
   await ap.close();
+});
+await step('diagnostics: an added stop label is detected live (no reload), removal restores built-ins', async () => {
+  await waitFor('idle-ish', async () => !['working', 'needs_approval'].includes(await sessState()));
+  await page.evaluate(() => { const b = document.createElement('button'); b.id = 'customStop'; b.textContent = '작업 멈추기'; document.body.append(b); });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.notEqual(await sessState(), 'working', 'unknown label is not detected by built-in rules');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('ovList').closest('details').open = true; });
+  await panel.selectOption('#ovKind', 'stop');
+  await panel.fill('#ovPhrase', '.*'); // literal, harmless
+  await panel.click('#ovAdd');
+  await panel.fill('#ovPhrase', '작업 멈추기');
+  await panel.press('#ovPhrase', 'Enter');
+  await panel.waitForFunction(() => document.querySelectorAll('#ovList li').length === 2);
+  await waitFor('working via custom label', async () => (await sessState()) === 'working');
+  assert.equal((await state()).sessions[key].evidence, 'custom-stop');
+  assert.equal(await page.evaluate(() => !!document.getElementById('customStop')), true, 'page was not reloaded');
+  // Bad input is refused with a reason.
+  await panel.fill('#ovPhrase', 'x');
+  await panel.click('#ovAdd');
+  await panel.waitForFunction(() => /2글자 이상/.test(document.getElementById('ovMsg').textContent));
+  // Removing the phrase while its button is still on screen is a rule change, not the run ending.
+  await page.evaluate(() => window.fake.reply('synthetic reply during the run')); // a reply arrived, too
+  await new Promise((r) => setTimeout(r, 1200)); // longer than the minimum working time
+  const alertsBefore = (await state()).alerts.filter((a) => a.sessionKey === key && a.state === 'completed').length;
+  await panel.click('#ovClear');
+  await panel.waitForFunction(() => document.querySelectorAll('#ovList li').length === 0);
+  await waitFor('not working', async () => (await sessState()) !== 'working');
+  await new Promise((r) => setTimeout(r, 1500)); // past the completion confirm delay
+  assert.notEqual(await sessState(), 'completed', 'rule change must not read as completed');
+  assert.equal((await state()).alerts.filter((a) => a.sessionKey === key && a.state === 'completed').length, alertsBefore, 'no completion alert');
+  await page.evaluate(() => document.getElementById('customStop').remove());
+  const o = (await sw.evaluate(() => chrome.storage.local.get('labelOverrides'))).labelOverrides;
+  assert.deepEqual(o.stop, []);
+  await panel.close();
+});
+await step('health hints: none while watched; "no tab" warning and long-run hint from stored state', async () => {
+  await waitFor('watch recorded', async () => (await state()).watch?.sidebarAt > 0, 20000);
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  assert.equal(await panel.evaluate(() => document.getElementById('health').hidden), true, 'no hints while a Claude Code tab with the sidebar reports in');
+  // Patch stored state: { sessions: { key: record | null }, watch }.
+  const edit = (patch) => sw.evaluate(async (p) => {
+    const { state } = await chrome.storage.local.get('state');
+    for (const [k, v] of Object.entries(p.sessions ?? {})) {
+      if (v) { state.sessions[k] = { ...v, stateSince: Date.now() - v.ageMs, lastSeenAt: Date.now() }; state.heartbeats[k] = Date.now(); }
+      else { delete state.sessions[k]; delete state.heartbeats[k]; }
+    }
+    if (p.watchAgeMs !== undefined) state.watch = { pageAt: Date.now() - p.watchAgeMs, sidebarAt: Date.now() - p.watchAgeMs };
+    await chrome.storage.local.set({ state });
+  }, patch);
+  const LR = 'claude-code-web:session_longrun';
+  await edit({ sessions: { [LR]: { sessionKey: LR, state: 'working', ageMs: 70 * 60000, label: 'Long run', url: 'https://claude.ai/code/session_longrun', confidence: 'high', evidence: 'x', source: 'dom-rule', acknowledged: true } } });
+  await panel.waitForFunction(() => [...document.querySelectorAll('#health li')].some((l) => /'Long run' 작업 중 7\d분째/.test(l.textContent)));
+  await edit({ watchAgeMs: 10 * 60000 });
+  await panel.waitForFunction(() => { const l = document.querySelectorAll('#health li'); return l.length === 1 && l[0].className === 'hint-warn' && /Claude Code 탭 다시 연결/.test(l[0].textContent); });
+  await edit({ sessions: { [LR]: null }, watchAgeMs: 0 });
+  await panel.waitForFunction(() => document.getElementById('health').hidden);
+  await panel.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));

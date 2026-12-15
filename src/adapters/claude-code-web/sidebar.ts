@@ -1,5 +1,6 @@
 import type { SessionState, ThreadInfo } from '../../core/types';
 import { stateForSignal, type SidebarSignal } from '../../core/project-signal';
+import { statusMatches, type LabelOverrides } from '../../core/label-overrides';
 
 /**
  * The claude.ai/code left sidebar lists projects and sessions on every Code page,
@@ -40,7 +41,7 @@ function baseName(label: string, hasStatus: boolean): string {
   return head.replace(/\s+(클라우드|로컬|cloud|local)(\s*·.*)?$/i, '').trim().slice(0, 80);
 }
 
-export function parseSidebar(doc: Document, origin = 'https://claude.ai'): SidebarEntry[] {
+export function parseSidebar(doc: Document, origin = 'https://claude.ai', overrides?: LabelOverrides | null): SidebarEntry[] {
   const out = new Map<string, SidebarEntry>();
   for (const a of Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href^="/code/project/chan_"], a[href^="/code/session_"]'))) {
     const href = a.getAttribute('href') ?? '';
@@ -58,6 +59,10 @@ export function parseSidebar(doc: Document, origin = 'https://claude.ai'): Sideb
     if (w) { signal = { kind: 'waiting', count: Number(w[1] ?? w[2] ?? 1) || 1 }; evidence = 'sidebar:waiting-for-user'; }
     else if (status && RUNNING_STATUS.test(status)) { signal = { kind: 'running' }; evidence = 'sidebar:running'; }
     else if (status && UNREAD_STATUS.test(status)) { signal = { kind: 'unread' }; evidence = 'sidebar:unread'; }
+    // User-added wording (diagnostics panel): exact status only, marked "+custom" in the evidence.
+    else if (status && overrides && statusMatches(overrides.waiting, status)) { signal = { kind: 'waiting', count: 1 }; evidence = 'sidebar:waiting-for-user+custom'; }
+    else if (status && overrides && statusMatches(overrides.running, status)) { signal = { kind: 'running' }; evidence = 'sidebar:running+custom'; }
+    else if (status && overrides && statusMatches(overrides.unread, status)) { signal = { kind: 'unread' }; evidence = 'sidebar:unread+custom'; }
     const state = stateForSignal(signal);
     const url = origin + href;
     if (!out.has(url)) out.set(url, { url, kind, name: baseName(label, signal.kind !== 'none'), state, signal, evidence });

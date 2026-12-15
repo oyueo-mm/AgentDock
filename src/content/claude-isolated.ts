@@ -2,7 +2,8 @@ import { classifyNotificationText } from '../core/classify';
 import type { ContentMessage, DetectorDiagnostics, Observation } from '../core/types';
 import { DEFAULT_SETTINGS } from '../core/types';
 import { DomStateTracker, deriveState, evaluateRules } from '../adapters/claude-code-web/detector';
-import { lastReplySignature, threadComposer, threadScope } from '../adapters/claude-code-web/rules';
+import { lastReplySignature, rulesWithOverrides, threadComposer, threadScope, type DomRule } from '../adapters/claude-code-web/rules';
+import { cleanOverrides, type LabelOverrides } from '../core/label-overrides';
 import { parseSidebar, parseThreadPane, parseUsage, SidebarTracker, type SidebarEntry } from '../adapters/claude-code-web/sidebar';
 
 const MARK = '__agentdock_notif__';
@@ -17,6 +18,28 @@ let unclassifiedNotifications = 0;
 let minWorkingMs = DEFAULT_SETTINGS.minWorkingMsForCompletion;
 let confirmMs = DEFAULT_SETTINGS.completionConfirmMs;
 let alive = true;
+
+// User-added detection labels from the diagnostics panel (local only); applied without a reload.
+let overrides: LabelOverrides | null = null;
+let rules: DomRule[] = rulesWithOverrides(null);
+let overridesSig = '';
+function setOverrides(raw: unknown) {
+  const next = cleanOverrides(raw);
+  const sig = JSON.stringify(next);
+  if (sig === overridesSig) return;
+  const hadRules = overridesSig !== '';
+  overridesSig = sig;
+  overrides = next;
+  rules = rulesWithOverrides(overrides);
+  // A rule change is not the run ending: start the page tracker over (as after a page freeze),
+  // so removing a phrase whose button is still on screen can never read as "completed".
+  if (hadRules) tracker = new DomStateTracker();
+  schedule(); // re-check now, not at the next DOM change
+}
+chrome.storage.local.get('labelOverrides').then((r) => setOverrides(r.labelOverrides)).catch(() => {});
+try {
+  chrome.storage.onChanged.addListener((c, area) => { if (alive && area === 'local' && c.labelOverrides) setOverrides(c.labelOverrides.newValue); });
+} catch { /* orphaned after an update */ }
 
 chrome.storage.local.get('settings').then((r) => {
   const s = r.settings as { minWorkingMsForCompletion?: number; completionConfirmMs?: number } | undefined;
@@ -95,12 +118,12 @@ function evaluate() {
     }
     scopeKind = kind;
     if (scope) {
-      lastMatches = evaluateRules(scope);
-      const obs = tracker.update(deriveState(lastMatches), { minWorkingMs, confirmMs, now, reply: lastReplySignature(scope) });
+      lastMatches = evaluateRules(scope, rules);
+      const obs = tracker.update(deriveState(lastMatches, rules), { minWorkingMs, confirmMs, now, reply: lastReplySignature(scope) });
       if (obs) emit(obs);
     }
   }
-  sidebarEntries = parseSidebar(document, location.origin);
+  sidebarEntries = parseSidebar(document, location.origin, overrides);
   // Keep thread names fresh for alert labels: send a heartbeat when the thread pane changes.
   const threadsSig = parseThreadPane(document, location.origin).map((t) => `${t.url}|${t.group}|${t.unread}`).join(',');
   if (threadsSig !== lastThreadsSig) { lastThreadsSig = threadsSig; heartbeat(); }

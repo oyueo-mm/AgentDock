@@ -1,3 +1,5 @@
+import { MAX_TILES } from '../core/layout';
+import { tile } from './tile';
 import {
   backupFileName, buildBackup, claudeUrl, parseBackup, planRestore,
   type BackupData, type RestorePlan, type SavedWorkspace,
@@ -149,6 +151,7 @@ async function renderWorkspaces() {
     });
     btn('열기', () => open(false), '이미 열린 탭은 다시 열지 않습니다');
     btn('새 창', () => open(true), '없는 탭만 새 창에 엽니다');
+    btn('나란히', () => void tile(w.urls).then((m) => { $('wsMsg').textContent = `'${w.name}': ${m}`; }), `처음 ${MAX_TILES}개 페이지를 창 하나씩 나란히 놓습니다`);
     btn('삭제', () => void chrome.storage.local.set({ workspaces: workspaces.filter((x) => x.id !== w.id) }).then(renderWorkspaces));
     li.append(title, row);
     ul.append(li);

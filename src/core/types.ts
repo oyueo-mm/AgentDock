@@ -97,6 +97,14 @@ export interface Settings {
   notifyOn: Record<'completed' | 'needs_approval' | 'needs_input' | 'error' | 'limit_reached', boolean>;
   /** Skip the system notification/sound when the user is already looking at that thread/project. */
   skipWhenViewing: boolean;
+  /** How many times an unresolved approval request is repeated (1..10). */
+  renotifyMax: number;
+  /** Focus mode: when non-empty, only these project keys raise system alerts/sounds (others are recorded). */
+  focusKeys: string[];
+  /** User-chosen display names, by project key. */
+  projectNames: Record<string, string>;
+  /** User-made project groups: project key -> group name. */
+  projectGroups: Record<string, string>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -111,6 +119,10 @@ export const DEFAULT_SETTINGS: Settings = {
   completionConfirmMs: 3000,
   notifyOn: { completed: true, needs_approval: true, needs_input: true, error: true, limit_reached: true },
   skipWhenViewing: true,
+  renotifyMax: 5,
+  focusKeys: [],
+  projectNames: {},
+  projectGroups: {},
 };
 
 /** Messages content script -> service worker. */

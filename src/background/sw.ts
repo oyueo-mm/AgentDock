@@ -5,17 +5,17 @@ import { acknowledgeOpen, acknowledgeSubmit, applySidebarSignal, refreshReporter
 import { projectKeyOf } from '../core/alert-policy';
 import { buildReport, FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
 import { soundFor } from '../offscreen/tones';
-import { deliveryFor } from '../core/alert-policy';
+import { deliveryFor, displayLabel, renotifyLimit, RENOTIFY_DONE } from '../core/alert-policy';
 import { itemsFor, recommend, safeUrl, type QueueItem } from '../core/workspace';
 import { playSound } from './sound';
 import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
 import { checkLocalUpdate, confirmLocalUpdate, finishLocalUpdate } from './local-update';
 import { claudeUrl } from '../core/backup';
+import { cleanArea, MAX_TILES, tileLayout } from '../core/layout';
 import { recordAlert } from '../core/stats';
 import { getSettings, statLabel, touchStats, withState, type PersistedState } from './storage';
 
 const HEARTBEAT_LOST_MS = 5 * 60_000;
-const MAX_RENOTIFY = 5;
 const diagByTab = new Map<number, DetectorDiagnostics>();
 /** Latest thread pane per project key (names only), from whichever tab shows that project. */
 const threadsByProject = new Map<string, ThreadInfo[]>();
@@ -53,13 +53,13 @@ function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecor
   // Only collapse when the *other* key of the pair already announced it; a repeat on the
   // same key is a new event (the reducer already dedupes same-key repeats).
   if (now - last < CROSS_KEY_WINDOW_MS && lastKey !== undefined && lastKey !== session.sessionKey) return null;
-  const target = threadTarget(session, state);
+  const target = threadTarget({ ...session, label: displayLabel(settings, session.sessionKey, session.label) }, state);
   const alert: AlertRecord = {
     id: `ad:${session.sessionKey}:${now}`, sessionKey: session.sessionKey, state, at: now,
     label: target.label, read: false, renotifyCount: 0, reason, targetUrl: target.url,
   };
   s.alerts.push(alert);
-  recordAlert((s.stats ??= {}), state, statLabel(s, session.sessionKey), now);
+  recordAlert((s.stats ??= {}), state, displayLabel(settings, projectKeyOf(session.sessionKey), statLabel(s, session.sessionKey)), now);
   touchStats();
   void showSystemAlert(alert, settings, false);
   return alert;
@@ -207,6 +207,7 @@ const REASON: Record<string, string> = {
   'working-ended-new-reply': '실행이 끝나고 새 응답이 표시됨',
   'working-ended': '실행 종료 (응답 확인 불가)',
   'approval-buttons': '승인 버튼 표시',
+  'custom-approval': '승인 버튼 표시 (사용자 추가 문구)',
   'limit-banner': '한도 배너 표시',
   'error-alert': '오류 표시',
 };
@@ -216,6 +217,8 @@ async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string;
   const now = Date.now();
   const resync = await withState((s) => {
     if (usage) s.usage = { label: usage, at: now };
+    // Health hints: a Claude Code page is reporting; it sees the sidebar if it listed any project.
+    s.watch = { pageAt: now, sidebarAt: entries.length ? now : (s.watch?.sidebarAt ?? 0) };
     const out: typeof entries = [];
     for (const e of entries) {
       const key = sessionKeyFromUrl(e.url);
@@ -239,7 +242,7 @@ async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string;
 
 /** When the session leaves an attention state, its alerts are resolved (no more re-notify). */
 function resolveAlerts(s: PersistedState, sessionKey: string) {
-  for (const a of s.alerts) if (a.sessionKey === sessionKey && !a.read && a.state !== 'completed') a.renotifyCount = MAX_RENOTIFY;
+  for (const a of s.alerts) if (a.sessionKey === sessionKey && !a.read && a.state !== 'completed') a.renotifyCount = RENOTIFY_DONE;
 }
 
 function markDisconnected(s: PersistedState, key: string, evidence: string, at: number) {
@@ -328,8 +331,15 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:local-update-confirm':
       void confirmLocalUpdate(String((msg as PanelMessage & { version?: string }).version ?? '')).then((s) => reply(s));
       return true;
+    case 'panel:tile': {
+      const m = msg as PanelMessage & { urls?: unknown; area?: unknown };
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
+      void tileWindows(Array.isArray(m.urls) ? m.urls : [], m.area).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
+      return true;
+    }
     case 'panel:open-workspace': {
       const m = msg as PanelMessage & { urls?: unknown; newWindow?: boolean };
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
       void openWorkspace(Array.isArray(m.urls) ? m.urls : [], !!m.newWindow).then((r) => reply(r));
       return true;
     }
@@ -400,6 +410,54 @@ async function openWorkspace(raw: unknown[], newWindow: boolean): Promise<{ reus
     }
   }
   return { reused, opened: missing.length };
+}
+
+/**
+ * Put up to 4 Claude pages side by side, one window each, on the screen the panel is on.
+ * Open tabs are reused (a tab that shares its window with others is moved into its own window,
+ * never reloaded or navigated); missing pages open in new windows.
+ */
+async function tileWindows(raw: unknown[], rawArea: unknown): Promise<{ tiled: number; opened: number; unplaced: number } | { error: string }> {
+  const area = cleanArea(rawArea);
+  if (!area) return { error: 'screen' };
+  const keyOf = (u: string) => sessionKeyFromUrl(u) ?? u;
+  const seen = new Set<string>();
+  const urls = raw.map(claudeUrl).filter((u): u is string => !!u && !seen.has(keyOf(u)) && !!seen.add(keyOf(u))).slice(0, MAX_TILES);
+  if (!urls.length) return { error: 'empty' };
+  const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
+  const byKey = new Map(tabs.filter((t) => t.url).map((t) => [keyOf(t.url!), t]));
+  const rects = tileLayout(urls.length, area);
+  const used = new Set<number>();
+  let opened = 0;
+  let unplaced = 0;
+  for (const [i, u] of urls.entries()) {
+    const rect = rects[i]!;
+    const t = byKey.get(keyOf(u));
+    let windowId: number | undefined;
+    try {
+      if (t?.id !== undefined && t.windowId !== undefined) {
+        const siblings = await chrome.tabs.query({ windowId: t.windowId });
+        // Keep the tab's own window if it is alone there and not already used by an earlier tile.
+        if (siblings.length === 1 && !used.has(t.windowId)) windowId = t.windowId;
+        else windowId = (await chrome.windows.create({ tabId: t.id, focused: false }))?.id;
+      } else {
+        windowId = (await chrome.windows.create({ url: u, focused: false }))?.id;
+        opened++;
+      }
+    } catch {
+      unplaced++; // e.g. the tab is being dragged: skip it, keep tiling the rest
+      continue;
+    }
+    if (windowId === undefined) continue;
+    used.add(windowId);
+    try {
+      await chrome.windows.update(windowId, { state: 'normal' });
+      await chrome.windows.update(windowId, { ...rect, focused: true });
+    } catch {
+      unplaced++; // e.g. bounds outside the visible screen: the page still has its own window
+    }
+  }
+  return { tiled: used.size, opened, unplaced };
 }
 
 async function focusSession(sessionKey: string, targetUrl?: string) {
@@ -498,17 +556,24 @@ chrome.alarms.onAlarm.addListener((a) => {
         s.sessions[key] = { ...sess, state: 'unknown', confidence: 'high', evidence: 'heartbeat-lost', source: 'lifecycle', stateSince: now };
       }
     }
+    if (!s.renotifyMigrated) {
+      // Before v0.11.0 a count of 5 meant "finished"; keep those finished when the limit is raised.
+      for (const al of s.alerts) if (al.renotifyCount >= 5) al.renotifyCount = RENOTIFY_DONE;
+      s.renotifyMigrated = true;
+    }
     if (settings.renotifyMinutes > 0) {
       for (const al of s.alerts) {
         const sess = s.sessions[al.sessionKey];
         // Only an unresolved approval request is worth repeating; waiting/review states are not.
-        if (al.read || al.state !== 'needs_approval' || al.renotifyCount >= MAX_RENOTIFY) continue;
+        if (al.read || al.state !== 'needs_approval' || al.renotifyCount >= renotifyLimit(settings)) continue;
         if (sess?.state === 'unknown') continue; // can't tell yet: keep the reminder alive
-        if (!sess || sess.state !== al.state) { al.renotifyCount = MAX_RENOTIFY; continue; } // resolved
+        if (!sess || sess.state !== al.state) { al.renotifyCount = RENOTIFY_DONE; continue; } // resolved
         const last = al.at + (al.renotifyCount + 1) * settings.renotifyMinutes * 60_000;
         if (now >= last) {
           al.renotifyCount++;
           await showSystemAlert(al, settings, true);
+          // Reaching the limit finishes it, so raising the limit later never revives old reminders.
+          if (al.renotifyCount >= renotifyLimit(settings)) al.renotifyCount = RENOTIFY_DONE;
         }
       }
     }
