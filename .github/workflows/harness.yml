@@ -14,8 +14,8 @@ jobs:
       run:
         working-directory: packages/harness
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -23,6 +23,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:cli
+      - name: Validate harness policy files (config, queue, experiment approval if present)
+        working-directory: .
+        run: node packages/harness/dist/harness-cli.mjs validate --config .harness/config.json --queue .harness/queue.json --experiment .harness/experiment.json
       - name: Virtual scenario tests (no network, no real services)
         run: npm test
       - name: No leftover fault-injection tests (harness fix-loop experiment)

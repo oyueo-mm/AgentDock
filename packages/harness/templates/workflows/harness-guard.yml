@@ -33,11 +33,11 @@ jobs:
           echo "ok: $(printf '%s\n' "$files" | wc -l) files, none in .harness/ or .github/"
       - name: Check out base (trusted code and config only)
         if: startsWith(github.head_ref, 'harness/')
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: startsWith(github.head_ref, 'harness/')
         with:
           node-version: 22
