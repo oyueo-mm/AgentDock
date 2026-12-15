@@ -952,6 +952,25 @@ await step('performance: heartbeat-only writes do not re-render the panel; real 
   await panel.close();
 });
 
+await step('dashboard: read-only page shows each project with Claude state and its timeline, no network', async () => {
+  const before = githubPaths.length;
+  const dash = await ctx.newPage();
+  const requests = [];
+  dash.on('request', (r) => { if (!r.url().startsWith('chrome-extension://')) requests.push(r.url()); });
+  await dash.goto(`chrome-extension://${new URL(sw.url()).host}/dashboard/dashboard.html`);
+  await dash.waitForFunction(() => document.body.dataset.ready === '1');
+  const cards = await dash.locator('#projects article').count();
+  assert.ok(cards >= 1, 'at least one project card');
+  const first = dash.locator('#projects article').first();
+  assert.match(await first.textContent(), /Claude/);
+  assert.match(await first.textContent(), /타임라인/);
+  // Without the optional GitHub permission no GitHub or harness line is shown.
+  assert.equal(await dash.locator('.src-github').count(), 1, 'only the legend mentions GitHub');
+  assert.deepEqual(requests, []);
+  assert.equal(githubPaths.length, before);
+  await dash.close();
+});
+
 await step('tab closed while working -> disconnected, never completed', async () => {
   await page.evaluate(() => window.fake.working(true));
   await waitFor('working', async () => (await sessState()) === 'working');

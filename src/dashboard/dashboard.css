@@ -1,0 +1,26 @@
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f1f1f; --muted: #6b6b6b; --line: #e3e3e3; --card: #fafafa;
+  --bad: #d93025; --wait: #b06000; --ok: #188038; --info: #1a73e8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --bg: #1e1f22; --fg: #e8eaed; --muted: #9aa0a6; --line: #3c4043; --card: #25262a; } }
+:root[data-theme=dark] { --bg: #1e1f22; --fg: #e8eaed; --muted: #9aa0a6; --line: #3c4043; --card: #25262a; color-scheme: dark; }
+:root[data-theme=light] { color-scheme: light; }
+body { margin: 0; font: 14px/1.5 system-ui, "Segoe UI", "Malgun Gothic", sans-serif; background: var(--bg); color: var(--fg); }
+main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; }
+h1 { font-size: 20px; margin: 0 0 6px; }
+h2 { font-size: 16px; margin: 0; }
+h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: 600; }
+.muted { color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0; }
+.src { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); white-space: nowrap; }
+.src-claude { border-color: var(--info); color: var(--info); }
+.src-github, .src-harness { border-style: dashed; color: var(--muted); }
+#projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-top: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.row { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; }
+.row > .src { flex: none; }
+.row > :last-child { min-width: 0; }
+.lvl-bad { color: var(--bad); } .lvl-wait { color: var(--wait); } .lvl-ok { color: var(--ok); } .lvl-info { color: var(--fg); }
+ul { list-style: none; margin: 0; padding: 0; }
+.tl li { display: grid; grid-template-columns: 96px auto 1fr; align-items: baseline; gap: 6px; padding: 3px 0; border-bottom: 1px dotted var(--line); font-size: 13px; }
+.tl time { white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tasks li { font-size: 13px; padding: 2px 0; }
+a { color: var(--info); }

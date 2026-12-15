@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>AgentDock 대시보드</title>
+<link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+<main>
+  <header>
+    <h1>통합 대시보드 <span class="muted">(읽기 전용)</span></h1>
+    <p class="legend">
+      <span class="src src-claude">Claude</span> 페이지에서 직접 관찰한 상태
+      <span class="src src-github">GitHub 추론</span> 공개 API로 확인한 저장소 상태
+      <span class="src src-harness">하네스</span> 하네스가 게시한 요약(GitHub 경유)
+    </p>
+    <p class="muted">이 PC에 저장된 정보만 보여 주며, 이 화면은 아무것도 바꾸거나 보내지 않습니다. GitHub 정보는 프로젝트 링크에서 "상태 보기"를 켠 공개 저장소만 있습니다.</p>
+  </header>
+  <p id="empty" class="muted" hidden>아직 표시할 프로젝트가 없습니다. Claude Code 프로젝트를 열면 여기에 나타납니다.</p>
+  <section id="projects"></section>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

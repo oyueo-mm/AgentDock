@@ -47,8 +47,8 @@ describe('github: budget and backoff', () => {
     expect(afterResponse(b, NOW, 200, 50, null).backoffUntil).toBe(0);
   });
   it('due kinds: repo first, fast every 15 min, slow every 2 h, paused repos none', () => {
-    expect(dueKinds(undefined, NOW)).toEqual(['repo', 'pulls', 'runs', 'release', 'deploy', 'harness']);
-    const c: RepoCache = { data: {}, etags: {}, fetchedAt: { repo: NOW, pulls: NOW - 16 * 60_000, runs: NOW, release: NOW, deploy: NOW, harness: NOW } };
+    expect(dueKinds(undefined, NOW)).toEqual(['repo', 'pulls', 'runs', 'release', 'deploy', 'harness', 'hstatus']);
+    const c: RepoCache = { data: {}, etags: {}, fetchedAt: { repo: NOW, pulls: NOW - 16 * 60_000, runs: NOW, release: NOW, deploy: NOW, harness: NOW, hstatus: NOW } };
     expect(dueKinds(c, NOW)).toEqual(['pulls']);
     expect(dueKinds({ ...c, pausedUntil: NOW + 1 }, NOW)).toEqual([]);
   });

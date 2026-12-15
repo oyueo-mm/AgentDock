@@ -1,3 +1,4 @@
+import { parseHarnessStatus, type HarnessStatus } from './harness-status';
 /**
  * Public GitHub repository status (v0.15.0, user-approved 2026-12-15): unauthenticated, read-only
  * GETs of the official REST API, only for repositories the user linked to a project AND switched on.
@@ -33,7 +34,7 @@ export function parseRepo(url: string | undefined): RepoRef | null {
 }
 export const repoId = (r: RepoRef) => `${r.owner}/${r.repo}`.toLowerCase();
 
-export type Kind = 'repo' | 'pulls' | 'runs' | 'release' | 'deploy' | 'harness';
+export type Kind = 'repo' | 'pulls' | 'runs' | 'release' | 'deploy' | 'harness' | 'hstatus';
 export const FAST_KINDS: Kind[] = ['pulls', 'runs'];
 export const SLOW_KINDS: Kind[] = ['repo', 'release', 'deploy'];
 
@@ -45,6 +46,7 @@ export function pathFor(kind: Kind, r: RepoRef, defaultBranch?: string): string 
     case 'runs': return `${base}/actions/runs?per_page=1${defaultBranch ? `&branch=${encodeURIComponent(defaultBranch)}` : ''}`;
     case 'release': return `${base}/releases?per_page=1`;
     case 'deploy': return `${base}/deployments?per_page=1`;
+    case 'hstatus': return `${base}/contents/.harness/status.json?ref=harness-status`;
     case 'harness': return `${base}/contents/.harness${defaultBranch ? `?ref=${encodeURIComponent(defaultBranch)}` : ''}`;
   }
 }
@@ -60,7 +62,13 @@ export interface RepoData {
   deploy?: { environment: string; at: number } | null;
   /** AgentDock harness control files on the default branch (names only). null = no .harness folder. */
   harness?: { stopped: boolean; experiment: boolean } | null;
+  /** Harness summary file (branch harness-status). null = none published. */
+  hstatus?: HarnessStatus | null;
 }
+
+/** What changed between two looks, kept as a short per-repository history for the timeline. */
+export interface GithubEvent { at: number; kind: 'ci' | 'release' | 'deploy' | 'push' | 'pr'; text: string; level: 'bad' | 'ok' | 'info'; url?: string }
+export const MAX_EVENTS = 60;
 
 const t = (x: unknown) => (typeof x === 'string' ? Date.parse(x) || 0 : 0);
 const str = (x: unknown, n: number) => (typeof x === 'string' ? x.slice(0, n) : '');
@@ -85,6 +93,7 @@ export function extract(kind: Kind, body: unknown): Partial<RepoData> {
     const r = o[0] as Record<string, unknown> | undefined;
     return { release: r ? { tag: str(r.tag_name, 60), at: t(r.published_at) || t(r.created_at), prerelease: r.prerelease === true } : null };
   }
+  if (kind === 'hstatus') return { hstatus: parseHarnessStatus(o) };
   if (kind === 'harness') {
     if (!Array.isArray(o)) return {};
     const names = new Set(o.map((f) => (f && typeof f === 'object' ? str((f as Record<string, unknown>).name, 100) : '')));
@@ -104,6 +113,8 @@ export interface RepoCache {
   /** Set when the repository is private or missing: stop asking until then. */
   pausedUntil?: number;
   error?: string;
+  /** Recent changes seen by this extension (timeline); nothing older than what it observed itself. */
+  events?: GithubEvent[];
 }
 
 export interface Budget { remaining: number; resetAt: number; backoffUntil: number; failures: number }
@@ -140,6 +151,7 @@ export function dueKinds(c: RepoCache | undefined, now: number): Kind[] {
   for (const k of FAST_KINDS) if (due(k, FAST_MS)) out.push(k);
   for (const k of ['release', 'deploy'] as Kind[]) if (due(k, SLOW_MS)) out.push(k);
   if (due('harness', SLOW_MS)) out.push('harness');
+  if (due('hstatus', FAST_MS)) out.push('hstatus');
   return out;
 }
 
@@ -193,4 +205,29 @@ export function newFailure(before: RepoData | undefined, after: RepoData): boole
   return !!b && (b.updatedAt !== a.updatedAt || b.conclusion !== a.conclusion);
 }
 
-export interface GithubStore { budget: Budget; repos: Record<string, RepoCache> }
+export interface GithubStore { budget: Budget; repos: Record<string, RepoCache>; /** Start repository of the next poll (fair share of the call budget). */ rotate?: number }
+
+const CI_TEXT: Record<string, string> = { success: 'CI 성공', failure: 'CI 실패', timed_out: 'CI 시간 초과', cancelled: 'CI 취소', startup_failure: 'CI 시작 실패' };
+
+/** Events implied by a new look at the repository (first look gives none: there is no "before"). */
+export function githubEvents(before: RepoData | undefined, after: RepoData, now: number): GithubEvent[] {
+  if (!before || !Object.keys(before).length) return [];
+  const out: GithubEvent[] = [];
+  const a = after.ci; const b = before.ci;
+  if (a && a.status === 'completed' && (!b || b.updatedAt !== a.updatedAt || b.status !== 'completed')) {
+    const bad = a.conclusion === 'failure' || a.conclusion === 'timed_out' || a.conclusion === 'startup_failure';
+    out.push({ at: a.updatedAt || now, kind: 'ci', text: CI_TEXT[a.conclusion ?? ''] ?? `CI ${a.conclusion ?? '완료'}`, level: bad ? 'bad' : a.conclusion === 'success' ? 'ok' : 'info', url: a.url });
+  } else if (a && a.status !== 'completed' && (!b || b.startedAt !== a.startedAt)) {
+    out.push({ at: a.startedAt || now, kind: 'ci', text: 'CI 시작', level: 'info', url: a.url });
+  }
+  if (after.release && after.release.tag !== before.release?.tag) out.push({ at: after.release.at || now, kind: 'release', text: `릴리스 ${after.release.tag}`, level: 'ok' });
+  if (after.deploy && (after.deploy.at !== before.deploy?.at)) out.push({ at: after.deploy.at || now, kind: 'deploy', text: `배포 ${after.deploy.environment}`, level: 'info' });
+  if (after.pushedAt && before.pushedAt && after.pushedAt !== before.pushedAt) out.push({ at: after.pushedAt, kind: 'push', text: '새 푸시', level: 'info' });
+  const pa = after.prs; const pb = before.prs;
+  if (pa && pb && pa.open !== pb.open) out.push({ at: now, kind: 'pr', text: `열린 PR ${pb.open} → ${pa.open}`, level: 'info' });
+  return out;
+}
+
+export function appendEvents(list: GithubEvent[] | undefined, add: GithubEvent[]): GithubEvent[] {
+  return [...(list ?? []), ...add].sort((x, y) => x.at - y.at).slice(-MAX_EVENTS);
+}

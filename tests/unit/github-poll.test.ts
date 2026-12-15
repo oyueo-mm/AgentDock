@@ -55,7 +55,7 @@ describe('github poller', () => {
       return { status: 200, body: [] };
     };
     await pollGithub();
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app', '/repos/acme/app/pulls', '/repos/acme/app/actions/runs', '/repos/acme/app/releases', '/repos/acme/app/deployments', '/repos/acme/app/contents/.harness']);
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app', '/repos/acme/app/pulls', '/repos/acme/app/actions/runs', '/repos/acme/app/releases', '/repos/acme/app/deployments', '/repos/acme/app/contents/.harness', '/repos/acme/app/contents/.harness/status.json']);
     expect(calls[2]!.url).toContain('branch=main');
     for (const c of calls) {
       expect(c.url.startsWith('https://api.github.com/')).toBe(true);
