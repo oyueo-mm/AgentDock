@@ -132,6 +132,16 @@ function cleanQueue(raw: unknown): QueueItem[] {
     seen.add(id);
     const item: QueueItem = { id, targetKey, text, createdAt: num(x.createdAt), updatedAt: num(x.updatedAt) };
     if (typeof x.images === 'number' && x.images > 0) item.images = Math.min(MAX_IMAGES_PER_ITEM, Math.floor(x.images));
+    if (Array.isArray(x.checks)) {
+      const checks = x.checks.slice(0, 50).filter(isObj).map((c) => ({ id: str(c.id, 64), text: str(c.text, 2000).trim(), done: c.done === true }))
+        .filter((c, i, all) => /^[A-Za-z0-9-]{1,64}$/.test(c.id) && c.text && all.findIndex((o) => o.id === c.id) === i);
+      if (checks.length) item.checks = checks;
+    }
+    if (isObj(x.compare) && Number.isInteger(x.compare.before) && Number.isInteger(x.compare.after) && item.images) {
+      const b = x.compare.before as number; const a = x.compare.after as number;
+      if (b >= 0 && a >= 0 && b < item.images && a < item.images && a !== b) item.compare = { before: b, after: a };
+    }
+    if (typeof x.followsUp === 'string' && /^q[a-z0-9]+$/i.test(x.followsUp)) item.followsUp = x.followsUp;
     out.push(item);
   }
   return out;
@@ -174,6 +184,7 @@ export function parseBackup(text: string): ParseResult {
   const images = cleanImages(raw.images, queue);
   // Items whose images were not included keep their text only.
   for (const q of queue) if (q.images && !images[q.id]) delete q.images; else if (images[q.id]) q.images = images[q.id]!.length;
+  for (const q of queue) if (q.compare && (!q.images || q.compare.before >= q.images || q.compare.after >= q.images)) delete q.compare;
   return {
     ok: true,
     data: { settings: cleanSettings(raw.settings), queue, links: cleanLinks(raw.links), workspaces: cleanWorkspaces(raw.workspaces), images },

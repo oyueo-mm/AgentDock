@@ -524,6 +524,38 @@ await step('SnapPrompt: opens with an opaque project token, result lands in that
   await waitFor('ack format', async () => (await acksFor(id3)).length === 1);
   assert.equal((await acksFor(id3))[0].data.reason, 'format');
   assert.equal((await getQueue()).length, 4, 'refused results are not queued');
+  // Fix-check extension: separate instructions + before/after pair, later resolved from SnapPrompt.
+  const id4 = 'ffffffff-6666-4666-8666-666666666666';
+  await sp.evaluate(([ret, id]) => window.__send(ret, { id, checks: [{ id: 'c1', text: '버튼 색' }, { id: 'c2', text: '여백 8px' }], compare: { before: 0, after: 1 } }, 2), [ret, id4]);
+  await waitFor('ack checks', async () => (await acksFor(id4)).length === 1);
+  assert.equal((await acksFor(id4))[0].data.ok, true);
+  q = await getQueue();
+  const it4 = q.at(-1);
+  assert.deepEqual(it4.checks, [{ id: 'c1', text: '버튼 색', done: false }, { id: 'c2', text: '여백 8px', done: false }]);
+  assert.deepEqual(it4.compare, { before: 0, after: 1 });
+  const resolve = (rid, resolved) => sp.evaluate(([ret, rid, ref, resolved]) => {
+    const q = new URLSearchParams(location.search);
+    window.opener.postMessage({ type: 'snapprompt/resolve', version: 1, id: rid, ref, project: q.get('project'), resolved }, ret);
+  }, [ret, rid, id4, resolved]);
+  const r1 = '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await resolve(r1, ['c1']);
+  await waitFor('resolve ack', async () => (await acksFor(r1)).length === 1);
+  assert.equal((await acksFor(r1))[0].data.ok, true);
+  assert.deepEqual((await getQueue()).at(-1).checks.map((c) => c.done), [true, false]);
+  const r2 = '22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  await resolve(r2, ['nope']);
+  await waitFor('resolve refused', async () => (await acksFor(r2)).length === 1);
+  assert.deepEqual((await acksFor(r2))[0].data, { type: 'snapprompt/ack', version: 1, id: r2, ok: false, reason: 'format' });
+  await panel.evaluate(() => { document.getElementById('queueBox').open = true; });
+  const li4 = panel.locator('#queue li', { hasText: '해결 1/2' });
+  await li4.waitFor();
+  assert.equal(await li4.locator('button', { hasText: '미해결만 복사' }).count(), 1);
+  assert.equal(await li4.locator('button', { hasText: '수정 전 이미지 복사' }).count(), 1);
+  // Ticking in AgentDock works too (no SnapPrompt needed).
+  await li4.locator('input[type=checkbox]').nth(1).click(); // the list re-renders on save, so click (not check)
+  await waitFor('ticked', async () => (await getQueue()).at(-1).checks.every((c) => c.done));
+  await sw.evaluate((id) => chrome.storage.local.get('queue').then((r) => chrome.storage.local.set({ queue: r.queue.filter((x) => x.id !== id) })), it4.id);
+  await waitFor('back to 4', async () => (await getQueue()).length === 4);
   // Orphan cleanup never touches a fresh write (a receive in progress), only old leftovers.
   await panel.evaluate(() => new Promise((res) => {
     const r = indexedDB.open('agentdock-snap');

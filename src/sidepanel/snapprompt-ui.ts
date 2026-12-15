@@ -1,8 +1,9 @@
 import {
-  acceptResult, ledgerAdd, ledgerFind, makeAck, projectToken, SNAPPROMPT_ORIGIN, snapPromptUrl,
+  acceptResolve, acceptResult, ledgerAdd, ledgerFind, makeAck, projectToken, SNAPPROMPT_ORIGIN, snapPromptUrl,
   type AckLedgerEntry, type RefuseReason, type SnapResult,
 } from '../core/snapprompt';
-import { newItemId, queueDraft, queueHas, removeQueueItem, workspaceProjects } from './workspace-ui';
+import { newItemId, queueDraft, queueHas, removeQueueItem, resolveChecks, workspaceProjects, workspaceQueue } from './workspace-ui';
+import { projectKeyOf } from '../core/alert-policy';
 import { deleteImages, getImages, putImages } from './snap-store';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -53,7 +54,15 @@ async function store(projectKey: string, r: SnapResult): Promise<Outcome> {
   let queued = false;
   try {
     if (blobs.length) await putImages(queueId, blobs);
-    const id = await queueDraft(projectKey, r.markdown, { id: queueId, images: blobs.length });
+    const prior = r.followsUp ? ledgerFind(await readLedger(), r.followsUp, Date.now()) : null;
+    // Only link to an earlier item of the same project that still exists.
+    const followsUp = prior && workspaceQueue().some((x) => x.id === prior.queueId && projectKeyOf(x.targetKey) === projectKeyOf(projectKey)) ? prior.queueId : undefined;
+    const id = await queueDraft(projectKey, r.markdown, {
+      id: queueId, images: blobs.length,
+      checks: r.checks?.map((c) => ({ ...c, done: false })),
+      compare: r.compare,
+      followsUp,
+    });
     queued = id === queueId;
     if (!queued || !(await queueHas(queueId))) throw new Error('queue');
     if (blobs.length && (await getImages(queueId)).length !== blobs.length) throw new Error('images');
@@ -97,6 +106,25 @@ function reply(source: Window, id: unknown, o: Outcome) {
   } catch { /* window closed meanwhile */ }
 }
 
+/** `snapprompt/resolve`: tick the checks of the queue item an earlier result created. */
+function handleResolve(source: Window, data: unknown, origin: string, tokens: Map<string, string>) {
+  const r = acceptResolve(data, origin, tokens);
+  const id = (data as { id?: unknown } | null)?.id;
+  if (!r.ok) { if (r.reason !== 'origin') reply(source, id, r); return; }
+  void serial(async (): Promise<Outcome> => {
+    const prior = ledgerFind(await readLedger(), r.resolve.ref, Date.now());
+    if (!prior) return { ok: false, reason: 'format' };
+    const res = await resolveChecks(prior.queueId, r.projectKey, r.resolve.resolved);
+    if (res === 'gone' || res === 'mismatch') return { ok: false, reason: 'format' }; // retrying can't help
+    if (res === 'project') return { ok: false, reason: 'unknown-project' };
+    if (res === 'storage') return { ok: false, reason: 'storage' };
+    return { ok: true, queueId: prior.queueId, label: '', images: 0 };
+  }).catch((): Outcome => ({ ok: false, reason: 'storage' })).then((o) => {
+    show(o.ok ? `SnapPrompt에서 해결 표시를 받아 대기열 항목에 반영했습니다 (해결 ${r.resolve.resolved.length}개).` : `SnapPrompt 해결 표시를 반영하지 못했습니다: ${REASON_KO[o.reason]}.`);
+    reply(source, r.resolve.id, o);
+  });
+}
+
 export function initSnapPromptUi() {
   window.addEventListener('message', (ev) => {
     const source = ev.source as Window | null;
@@ -105,6 +133,10 @@ export function initSnapPromptUi() {
     const id = (ev.data as { id?: unknown } | null)?.id;
     // A window may only deliver for the project it was opened for.
     const key = workspaceProjects().map((p) => p.key).find((k) => projectToken(k) === expected);
+    if ((ev.data as { type?: unknown } | null)?.type === 'snapprompt/resolve') {
+      handleResolve(source, ev.data, ev.origin, key ? new Map([[expected, key]]) : new Map());
+      return;
+    }
     const r = acceptResult(ev.data, ev.origin, key ? new Map([[expected, key]]) : new Map());
     if (!r.ok) {
       if (r.reason === 'origin') return; // the ACK could not reach it anyway (fixed target origin)

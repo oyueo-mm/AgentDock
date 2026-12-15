@@ -36,17 +36,48 @@ export interface QueueItem {
   updatedAt: number;
   /** Number of SnapPrompt images stored locally with this item (IndexedDB, keyed by id). */
   images?: number;
+  /** SnapPrompt fix instructions, each ticked when resolved (by the user here or by SnapPrompt). */
+  checks?: QueueCheck[];
+  /** Which stored images are the before/after pair (indexes into the item's images). */
+  compare?: { before: number; after: number };
+  /** Queue item this one re-checks (SnapPrompt "compare with previous"). */
+  followsUp?: string;
+}
+
+export interface QueueCheck { id: string; text: string; done: boolean }
+
+/** "해결 2/5" style progress, or null without checks. */
+export function checkProgress(item: QueueItem): { done: number; total: number } | null {
+  return item.checks?.length ? { done: item.checks.filter((c) => c.done).length, total: item.checks.length } : null;
+}
+
+/** Text of the still-open fix instructions only, for "copy unresolved". */
+export function unresolvedText(item: QueueItem): string {
+  return (item.checks ?? []).filter((c) => !c.done).map((c) => `- ${c.text}`).join('\n');
+}
+
+/** Set the resolved flags of one item: `resolved` is the full list of resolved check ids. */
+export function setResolved(q: QueueItem[], itemId: string, resolved: string[], now: number): QueueItem[] {
+  const set = new Set(resolved);
+  return q.map((x) => (x.id === itemId && x.checks ? { ...x, updatedAt: now, checks: x.checks.map((c) => ({ ...c, done: set.has(c.id) })) } : x));
+}
+
+export function toggleCheck(q: QueueItem[], itemId: string, checkId: string, now: number): QueueItem[] {
+  return q.map((x) => (x.id === itemId && x.checks ? { ...x, updatedAt: now, checks: x.checks.map((c) => (c.id === checkId ? { ...c, done: !c.done } : c)) } : x));
 }
 
 export function newItemId(now: number): string {
   return `q${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export function addItem(q: QueueItem[], targetKey: string, text: string, now: number, extra?: { id?: string; images?: number }): QueueItem[] {
+export function addItem(q: QueueItem[], targetKey: string, text: string, now: number, extra?: { id?: string; images?: number; checks?: QueueCheck[]; compare?: { before: number; after: number }; followsUp?: string }): QueueItem[] {
   const t = text.trim();
   if (!t) return q;
   const item: QueueItem = { id: extra?.id ?? newItemId(now), targetKey, text: t.slice(0, 20_000), createdAt: now, updatedAt: now };
   if (extra?.images) item.images = extra.images;
+  if (extra?.checks?.length) item.checks = extra.checks.map((c) => ({ ...c }));
+  if (extra?.compare) item.compare = { ...extra.compare };
+  if (extra?.followsUp) item.followsUp = extra.followsUp;
   return [...q, item];
 }
 

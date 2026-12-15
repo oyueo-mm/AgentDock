@@ -6,7 +6,7 @@ import { STATE_LABEL_KO } from '../core/reducer';
 import { sessionKeyFromUrl } from '../core/session-key';
 import type { SessionRecord, Settings } from '../core/types';
 import {
-  addItem, checkTarget, newItemId, filterCommands, itemsFor, LINK_LABEL, moveItem, recommend, safeUrl,
+  addItem, checkProgress, checkTarget, setResolved, toggleCheck, unresolvedText, newItemId, filterCommands, itemsFor, LINK_LABEL, moveItem, recommend, safeUrl,
   type Command, type LinkKind, type ProjectLinks, type QueueItem, type Recommendation,
 } from '../core/workspace';
 
@@ -50,9 +50,10 @@ let onWorkspaceLoaded: ((d: WorkspaceData) => void) | undefined;
 export function onWorkspace(fn: (d: WorkspaceData) => void) { onWorkspaceLoaded = fn; }
 
 export function workspaceProjects() { return projects(); }
+export function workspaceQueue() { return data.queue; }
 
 /** Add a draft to the queue from another section; never sends anything to Claude. */
-export async function queueDraft(targetKey: string, text: string, extra?: { id?: string; images?: number }): Promise<string | undefined> {
+export async function queueDraft(targetKey: string, text: string, extra?: Parameters<typeof addItem>[4]): Promise<string | undefined> {
   const next = addItem(data.queue, targetKey, text, Date.now(), extra);
   if (next === data.queue) return undefined;
   const id = next.at(-1)!.id;
@@ -78,6 +79,19 @@ export async function removeQueueItem(id: string): Promise<void> {
 }
 
 export { newItemId };
+
+/** SnapPrompt marked checks resolved: the item must exist, belong to `projectKey` and know every id. */
+export async function resolveChecks(itemId: string, projectKey: string, resolved: string[]): Promise<'ok' | 'gone' | 'project' | 'mismatch' | 'storage'> {
+  const item = data.queue.find((x) => x.id === itemId);
+  if (!item || !item.checks) return 'gone'; // deleted by the user, or it never had checks: retrying won't help
+  if (projectKeyOf(item.targetKey) !== projectKeyOf(projectKey)) return 'project';
+  const known = new Set(item.checks.map((c) => c.id));
+  if (!resolved.every((r) => known.has(r))) return 'mismatch';
+  try { await saveQueue(setResolved(data.queue, itemId, resolved, Date.now())); } catch { return 'storage'; }
+  renderQueue();
+  // Durability only: the user may tick another box right after, which is fine.
+  return (await queueHas(itemId)) ? 'ok' : 'storage';
+}
 
 /** Projects = sidebar projects + standalone sessions, deduplicated by project key. */
 function projects(): Array<{ key: string; label: string }> {
@@ -236,10 +250,27 @@ function renderQueue() {
     const li = document.createElement('li');
     const meta = document.createElement('div');
     meta.className = 'qmeta';
-    meta.textContent = `→ ${labelOf(item.targetKey)}${item.images ? ` · 이미지 ${item.images}` : ''}`;
+    const prog = checkProgress(item);
+    const prev = item.followsUp ? data.queue.findIndex((x) => x.id === item.followsUp) : -1;
+    meta.textContent = `→ ${labelOf(item.targetKey)}${item.images ? ` · 이미지 ${item.images}` : ''}${prog ? ` · 해결 ${prog.done}/${prog.total}` : ''}${item.followsUp ? (prev >= 0 ? ` · ${prev + 1}번 항목 후속 확인` : ' · 이전 지시 후속 확인') : ''}`;
     const text = document.createElement('div');
     text.className = 'qt';
     text.textContent = item.text;
+    // SnapPrompt fix instructions: tick when resolved (here or from SnapPrompt).
+    const checks = document.createElement('ul');
+    checks.className = 'qchecks';
+    for (const c of item.checks ?? []) {
+      const cli = document.createElement('li');
+      const lab = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = c.done;
+      box.onchange = () => void saveQueue(toggleCheck(data.queue, item.id, c.id, Date.now())).then(renderQueue, () => { $('qWarn').hidden = false; $('qWarn').textContent = '해결 표시를 저장하지 못했습니다.'; renderQueue(); });
+      lab.append(box, ` ${c.text}`);
+      if (c.done) lab.classList.add('done');
+      cli.append(lab);
+      checks.append(cli);
+    }
     const row = document.createElement('div');
     row.className = 'row';
     const btn = (label: string, title: string, fn: () => void) => {
@@ -257,9 +288,19 @@ function renderQueue() {
       $('qWarn').hidden = false;
       $('qWarn').textContent = '복사했습니다. Claude 입력창에 붙여넣고 직접 보내세요.';
     })());
+    if (prog && prog.done > 0 && prog.done < prog.total) {
+      btn('미해결만 복사', '아직 해결 표시가 없는 수정 지시만 복사 (대상 확인 후, 자동 전송하지 않음)', () => void (async () => {
+        const check = checkTarget(item, await activeClaudeKey(), known);
+        $('qWarn').hidden = false;
+        if (!check.ok) { $('qWarn').textContent = WARN[check.reason] ?? ''; return; }
+        await navigator.clipboard.writeText(unresolvedText(item));
+        $('qWarn').textContent = `미해결 ${prog.total - prog.done}개를 복사했습니다. Claude 입력창에 붙여넣고 직접 보내세요.`;
+      })());
+    }
     btn('대상 열기', '대상 프로젝트 탭으로 이동', () => void send({ type: 'panel:focus', sessionKey: projectKeyOf(item.targetKey) }));
     for (let i = 0; i < (item.images ?? 0); i++) {
-      btn(item.images! > 1 ? `이미지 ${i + 1} 복사` : '이미지 복사', 'SnapPrompt 이미지를 클립보드에 복사 (자동 전송하지 않음)', () => void (async () => {
+      const role = item.compare?.before === i ? '수정 전 ' : item.compare?.after === i ? '수정 후 ' : '';
+      btn(role ? `${role}이미지 복사` : item.images! > 1 ? `이미지 ${i + 1} 복사` : '이미지 복사', 'SnapPrompt 이미지를 클립보드에 복사 (자동 전송하지 않음)', () => void (async () => {
         $('qWarn').hidden = false;
         try {
           const b = (await getImages(item.id))[i];
@@ -282,7 +323,7 @@ function renderQueue() {
       renderQueue();
       if (item.images) void deleteImages(item.id).catch(() => {});
     }));
-    li.append(meta, text, row);
+    li.append(meta, text, ...(item.checks?.length ? [checks] : []), row);
     ul.append(li);
   }
 }

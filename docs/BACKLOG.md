@@ -12,7 +12,7 @@
 - [x] 읽기 전용 통합 대시보드·프로젝트별 타임라인 (v0.17.0, 하네스 status.json 연동)
 - [x] 패널 성능: 하트비트만 바뀐 저장은 재렌더 없음, 고급 섹션 지연 초기화 (v0.17.0)
 - [x] 업데이트 도구 빌드 출처 증명 자동 검증 (v0.16.2)
-- [ ] SnapPrompt 수정 지시·전후 비교·해결 여부 ↔ 대기열 연계
+- [x] SnapPrompt 수정 지시·전후 비교·해결 여부 ↔ 대기열 연계 (AgentDock 수신 v0.18.0; SnapPrompt 송신은 SnapPrompt 쪽 작업 필요)
 - [x] GitHub Release 발행 (release.yml dispatch, v0.3.0~)
 
 ## 생산성 (v0.4.0)
