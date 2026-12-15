@@ -33,6 +33,7 @@
 </div>
 <main>
   <p id="usage" class="usage muted" hidden></p>
+  <p id="focusBar" class="focusbar" hidden><span id="focusText"></span> <button id="focusOff" class="ghost">집중 모드 끄기</button></p>
   <section id="recBox" hidden>
     <h3>지금 할 일</h3>
     <ul id="rec" class="rec"></ul>
@@ -90,6 +91,7 @@
     <summary>작업 공간 · 백업/복원</summary>
     <p class="muted">작업 공간: 지금 열린 Claude 탭(프로젝트·스레드)을 묶어 저장하고 한 번에 다시 엽니다. 이미 열린 탭은 다시 열지 않습니다.</p>
     <div class="row"><input id="wsName" placeholder="이름 (비우면 날짜)" maxlength="60" /><button id="wsSave">현재 Claude 탭 저장</button></div>
+    <div class="row"><button id="tileTop" title="승인·응답 대기, 작업 중 순으로 최대 4개 프로젝트를 창 하나씩 나란히 놓습니다">열린 프로젝트 나란히 (최대 4개)</button></div>
     <p id="wsEmpty" class="muted">저장한 작업 공간이 없습니다.</p>
     <ul id="wsList" class="history"></ul>
     <p id="wsMsg" class="muted"></p>
@@ -118,6 +120,7 @@
       <label><input type="checkbox" id="soundEnabled" /> 효과음</label>
       <label>음량 <input type="range" id="volume" min="0" max="1" step="0.05" /></label>
       <label>재알림 간격(분, 0=끔) <input type="number" id="renotifyMinutes" min="0" max="60" /></label>
+      <label>재알림 최대 횟수 <input type="number" id="renotifyMax" min="1" max="10" /></label>
       <label><input type="checkbox" id="doNotDisturb" /> 방해 금지 (기록만, 알림·소리 없음)</label>
       <label><input type="checkbox" id="skipWhenViewing" /> 지금 보고 있는 스레드·프로젝트는 알림 생략 (기록은 남음)</label>
       <fieldset>

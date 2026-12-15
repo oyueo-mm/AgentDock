@@ -66,7 +66,7 @@ export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | 
 }
 
 export function mergeSettings(p?: Partial<Settings>): Settings {
-  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) } };
+  return { ...DEFAULT_SETTINGS, ...p, notifyOn: { ...DEFAULT_SETTINGS.notifyOn, ...(p?.notifyOn ?? {}) }, alertModes: { ...(p?.alertModes ?? {}) }, focusKeys: Array.isArray(p?.focusKeys) ? [...p.focusKeys] : [], projectNames: { ...(p?.projectNames ?? {}) } };
 }
 
 export async function getSettings(): Promise<Settings> {

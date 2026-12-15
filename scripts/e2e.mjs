@@ -577,6 +577,106 @@ await step('workspace: save open Claude tabs, reopen only the missing ones', asy
   await np.close(); await panel.close();
   await sw.evaluate(() => chrome.storage.local.remove('workspaces'));
 });
+await step('focus mode (★) silences other projects, rename (✎) names alerts and the list', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForSelector('#sessions li, #quiet li');
+  await panel.evaluate(() => { document.getElementById('quietBox').open = true; });
+  const row = panel.locator('#sessions li, #quiet li', { hasText: 'E2E fake session' }).first();
+  await row.hover(); await row.locator('button.focus').click();
+  await waitFor('focus saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.focusKeys?.includes('claude-code-web:session_e2e1'));
+  await panel.waitForFunction(() => !document.getElementById('focusBar').hidden && /1개만 알림/.test(document.getElementById('focusText').textContent));
+  // Another project finishing: recorded, but no system notification.
+  const before = (await notifIds()).length;
+  const alertsBefore = (await state()).alerts.length;
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project('읽지 않은 메시지'));
+  await waitFor('c', async () => (await state()).sessions[PK]?.state === 'completed');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await state()).alerts.length, alertsBefore + 1, 'still recorded');
+  assert.equal((await notifIds()).length, before, 'unfocused project: no system notification');
+  await page.evaluate(() => window.fake.project(''));
+  await waitFor('read', async () => (await state()).sessions[PK]?.state === 'idle');
+  // Rename inline; the list and the next alert use the name.
+  await row.hover(); await row.locator('button.rename').click();
+  await panel.fill('.rename-input', '  내 세션\n ');
+  await panel.press('.rename-input', 'Enter');
+  await waitFor('name saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.projectNames?.['claude-code-web:session_e2e1'] === '내 세션');
+  await panel.waitForFunction(() => [...document.querySelectorAll('#sessions .label, #quiet .label')].some((e) => e.textContent === '내 세션'));
+  await page.evaluate(() => { window.fake.working(true); window.fake.approval(true); });
+  await waitFor('approval', async () => (await sessState()) === 'needs_approval');
+  const a = await waitFor('alert', async () => (await state()).alerts.findLast((x) => x.sessionKey === 'claude-code-web:session_e2e1' && x.state === 'needs_approval'));
+  assert.equal(a.label, '내 세션');
+  assert.ok((await notifIds()).some((id) => id === a.id), 'focused project still notifies');
+  await page.evaluate(() => { window.fake.approval(false); window.fake.working(false); });
+  await waitFor('done', async () => (await sessState()) !== 'needs_approval');
+  // Empty restores the detected name; focus off button clears focus.
+  const named = panel.locator('#sessions li, #quiet li', { hasText: '내 세션' }).first();
+  await named.hover(); await named.locator('button.rename').click();
+  await panel.fill('.rename-input', '');
+  await panel.press('.rename-input', 'Enter');
+  await waitFor('name cleared', async () => !(await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.projectNames?.['claude-code-web:session_e2e1']);
+  await panel.click('#focusOff');
+  await waitFor('focus off', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.focusKeys.length === 0);
+  await panel.close();
+});
+await step('renotify max: setting saved from the panel and clamped to 1..10', async () => {
+  const r = await sw.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    return settings.renotifyMax;
+  });
+  assert.equal(r ?? 5, 5, 'default 5');
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.evaluate(() => { document.getElementById('renotifyMax').closest('details').open = true; });
+  await panel.fill('#renotifyMax', '2');
+  await panel.dispatchEvent('#renotifyMax', 'change');
+  await waitFor('saved', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.renotifyMax === 2);
+  await panel.fill('#renotifyMax', '99');
+  await panel.dispatchEvent('#renotifyMax', 'change');
+  await waitFor('clamped', async () => (await sw.evaluate(() => chrome.storage.local.get('settings'))).settings.renotifyMax === 10);
+  await panel.close();
+  await sw.evaluate(() => chrome.storage.local.get('settings').then((x) => chrome.storage.local.set({ settings: { ...x.settings, renotifyMax: 5 } })));
+});
+await step('side by side: tiles open pages into separate windows without reloading them; opens missing ones', async () => {
+  await page.evaluate(() => { window.__tileMarker = 42; });
+  const other = await ctx.newPage(); // shares a window with the test page if Chrome puts it there
+  await other.goto('https://claude.ai/code/session_tile_b');
+  // The same call the panel's buttons make. Playwright emulates window.screen (1280x720) while headless
+  // Chrome's real display is 800x600, so the test passes the real display as the work area.
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  const res = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:tile', urls: ['https://claude.ai/code/session_e2e1', 'https://claude.ai/code/session_tile_b', 'https://claude.ai/code/session_tile_c', 'https://evil.example/'], area: { left: 0, top: 0, width: 800, height: 600 } }));
+  assert.deepEqual(res, { tiled: 3, opened: 1, unplaced: 0 });
+  // Playwright resizes a newly opened page to its emulated viewport once it attaches, so tile again
+  // after it loaded: the second run reuses all three windows and opens nothing.
+  const np = ctx.pages().find((p) => p.url().includes('session_tile_c')) ?? await ctx.waitForEvent('page');
+  await np.waitForLoadState().catch(() => {});
+  await new Promise((r) => setTimeout(r, 500));
+  const res2 = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'panel:tile', urls: ['https://claude.ai/code/session_e2e1', 'https://claude.ai/code/session_tile_b', 'https://claude.ai/code/session_tile_c'], area: { left: 0, top: 0, width: 800, height: 600 } }));
+  assert.deepEqual(res2, { tiled: 3, opened: 0, unplaced: 0 });
+  await panel.close();
+  const wins = await sw.evaluate(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
+    const out = {};
+    for (const t of tabs) {
+      const w = await chrome.windows.get(t.windowId, { populate: false });
+      const n = (await chrome.tabs.query({ windowId: t.windowId })).length;
+      out[new URL(t.url || t.pendingUrl).pathname] = { win: t.windowId, n, left: w.left, top: w.top, width: w.width, height: w.height };
+    }
+    return out;
+  });
+  const a = wins['/code/session_e2e1'], b = wins['/code/session_tile_b'], c = wins['/code/session_tile_c'];
+  assert.ok(a && b && c, JSON.stringify(wins));
+  assert.equal(new Set([a.win, b.win, c.win]).size, 3, 'one window each');
+  assert.ok([a, b, c].every((w) => w.n === 1), 'each tile window holds only its page');
+  // 800x600 is not wide enough for three columns: two on top, one full-width below.
+  assert.deepEqual([a, b, c].map(({ left, top, width, height }) => [left, top, width, height]), [[0, 0, 400, 300], [400, 0, 400, 300], [0, 300, 800, 300]]);
+  assert.equal(await page.evaluate(() => window.__tileMarker), 42, 'tiled page was not reloaded');
+  assert.equal(page.url(), 'https://claude.ai/code/session_e2e1');
+  for (const p of ctx.pages()) if (/session_tile_[bc]/.test(p.url())) await p.close();
+});
 await step('backup: file has settings/queue/links/workspace (+images), no history; restore merge, replace, undo', async () => {
   const host = new URL(sw.url()).host;
   const PKB = 'claude-code-web:/code/project/chan_BACKUP';
