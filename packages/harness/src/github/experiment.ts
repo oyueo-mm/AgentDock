@@ -1,5 +1,6 @@
 import type { Experiment, ExperimentStatus, GitHubFacts, HarnessConfig, TaskStatus } from './types.js';
 import { parseBranch } from './scheduler.js';
+import { experimentCapErrors } from './policy.js';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
@@ -53,6 +54,8 @@ export function evaluateExperiment(
   if (ended) {
     return { ...base, state: 'invalid', reason: `experiment ${exp.id} already ended (${ended.state}); approve a new id to resume` };
   }
+  const caps = experimentCapErrors(exp);
+  if (caps.length) return { ...base, state: 'invalid', reason: `experiment.json exceeds policy caps: ${caps.join('; ')}` };
   const now = Date.parse(facts.now);
   const used = countDispatchesSince(cfg, facts, approved);
   const st = { ...base, used };

@@ -1,6 +1,7 @@
 import { topoSort } from '../dag.js';
 import { checkScope } from './scope.js';
 import { evaluateExperiment } from './experiment.js';
+import { validateConfig } from './policy.js';
 import type {
   Experiment,
   CommitFact,
@@ -286,6 +287,10 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts, e
 
   if (!cfg.enabled) return result({ action: 'none', reason: 'disabled (config.enabled=false)' });
   if (facts.stop) return result({ action: 'none', reason: 'emergency stop is set' });
+  // Production path (an approval gate is applied): fail closed if the committed config exceeds the policy caps.
+  // CI's `validate` should have caught it; this is the backstop. Library/unit use (experiment undefined) is unaffected.
+  const cfgErrors = experiment === undefined ? [] : validateConfig(cfg);
+  if (cfgErrors.length) return result({ action: 'none', reason: `config exceeds policy caps: ${cfgErrors.join('; ')}` });
   // Approval gate. An exhausted experiment may still merge work it already paid for (merging uses no AI);
   // every other non-active state stops dispatches AND merges.
   if (exp && exp.state !== 'active' && exp.state !== 'exhausted') {

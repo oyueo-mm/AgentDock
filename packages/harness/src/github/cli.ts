@@ -8,17 +8,26 @@
  *        (a missing experiment file means "not approved": nothing is dispatched or merged)
  *   node dist/harness-cli.mjs scope --config .harness/config.json --queue .harness/queue.json \
  *        --branch harness/<task>/a1 --files files.txt   (exit 1 on violation)
+ *   node dist/harness-cli.mjs validate --config .harness/config.json --queue .harness/queue.json \
+ *        [--experiment .harness/experiment.json]        (exit 1 on any problem; CI runs this)
+ *   node dist/harness-cli.mjs experiment-new --queue .harness/queue.json --id exp-2 --hours 48 \
+ *        --max 4 [--goal a,b] [--approved-at ISO] [--out .harness/experiment.json]
+ *        (writes an approval file for the user to review and merge in a PR; it activates nothing itself)
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { collectFacts } from './collect.js';
 import { buildFirePayload, renderSummary } from './payload.js';
 import { checkScope } from './scope.js';
+import { newExperiment, validateConfig, validateExperimentFile, validateQueueFile } from './validate.js';
 import { parseBranch, schedule } from './scheduler.js';
 import type { Experiment, GitHubFacts, HarnessConfig, Queue } from './types.js';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
-  return i > 0 ? process.argv[i + 1] : undefined;
+  if (i < 0) return undefined;
+  const v = process.argv[i + 1];
+  if (v === undefined || v.startsWith('--')) throw new Error(`--${name} needs a value`);
+  return v;
 }
 function need(name: string): string {
   const v = arg(name);
@@ -29,7 +38,46 @@ const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
 
 async function main(): Promise<void> {
   const cmd = process.argv[2];
+
+  if (cmd === 'experiment-new') {
+    const queue = readJson<Queue>(need('queue'));
+    const num = (n: string) => {
+      const v = Number(need(n));
+      if (!Number.isFinite(v)) throw new Error(`--${n} must be a number`);
+      return v;
+    };
+    const exp = newExperiment(
+      {
+        id: need('id'),
+        approvedAt: arg('approved-at') ?? new Date().toISOString(),
+        hours: num('hours'),
+        maxDispatches: num('max'),
+        goalTasks: (arg('goal') ?? '').split(',').map((g) => g.trim()).filter(Boolean),
+      },
+      queue,
+    );
+    const json = JSON.stringify(exp, null, 2) + '\n';
+    const out = arg('out');
+    if (out && existsSync(out) && !process.argv.includes('--force')) throw new Error(`${out} exists; pass --force to replace it`);
+    if (out) writeFileSync(out, json);
+    else process.stdout.write(json);
+    return;
+  }
+
   const cfg = readJson<HarnessConfig>(need('config'));
+
+  if (cmd === 'validate') {
+    const queue = readJson<Queue>(need('queue'));
+    const errors = [...validateConfig(cfg).map((m) => `config: ${m}`), ...validateQueueFile(queue, cfg).map((m) => `queue: ${m}`)];
+    const expPath = arg('experiment');
+    if (expPath && existsSync(expPath)) {
+      errors.push(...validateExperimentFile(readJson<Experiment>(expPath), queue).map((m) => `experiment: ${m}`));
+    }
+    for (const m of errors) process.stdout.write(`::error::${m}\n`);
+    process.stdout.write(errors.length ? `${errors.length} problem(s)\n` : 'ok: harness policy files are valid\n');
+    if (errors.length) process.exit(1);
+    return;
+  }
 
   if (cmd === 'scope') {
     const queue = readJson<Queue>(need('queue'));

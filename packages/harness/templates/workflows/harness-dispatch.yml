@@ -37,8 +37,8 @@ jobs:
       exp_id: ${{ steps.plan.outputs.exp_id }}
       exp_state: ${{ steps.plan.outputs.exp_state }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Collect GitHub facts (read-only)
@@ -59,7 +59,7 @@ jobs:
           echo "live=$(jq -r .live decision.json)" >> "$GITHUB_OUTPUT"
           echo "exp_id=$(jq -r '.experiment.id // ""' decision.json)" >> "$GITHUB_OUTPUT"
           echo "exp_state=$(jq -r '.experiment.state // ""' decision.json)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: harness-decision
           path: decision.json
@@ -76,7 +76,7 @@ jobs:
       actions: write         # re-run this workflow (GITHUB_TOKEN merges don't emit push events)
       statuses: write        # record a failed merge so the scheduler stops retrying it
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: harness-decision
       - name: Re-check approval right before acting
@@ -126,7 +126,7 @@ jobs:
       contents: write   # claim: create commit + branch ref
       statuses: write   # fix-round / review markers on the PR head commit
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: harness-decision
       - name: Re-check approval right before acting

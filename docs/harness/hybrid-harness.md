@@ -88,7 +88,10 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 - 디스패치·병합 직전에 워크플로가 main의 STOP·config.json·experiment.json을 다시 읽어 정지 여부, `enabled`·`live`, 같은 실험 id, 만료 전인지 재검사한다(실패 시 아무것도 안 함).
 - 종료 상태와 사유는 Dispatch 요약에 표시되고, live일 때 `harness-state/<id>/<state>` ref로 남는다.
 - 일일 한도(`maxDispatchPerDay`)는 그대로 별도 상한으로 유지된다.
+- 승인 파일 만들기: `node packages/harness/dist/harness-cli.mjs experiment-new --queue .harness/queue.json --id exp-2 --hours 48 --max 4 --goal task-a --out .harness/experiment.json`. 파일만 만들고 아무것도 켜지 않는다(기존 파일은 `--force` 없이는 덮어쓰지 않음). 시작 조건: 사용자가 PR로 검토·병합, STOP 삭제, config `enabled`·`live`, 저장소 변수 `HARNESS_LIVE=true`.
+- 승인 상한: 한 실험은 최대 168시간·20회. config 상한: 하루 4회, 동시 2개, 자동 병합은 `low` 위험의 docs/tests/improvement만, 독립 리뷰 필수. CI(`harness` 작업)의 `validate`가 config·queue·experiment를 PR 단계에서 검사하고, 스케줄러도 계획 시점에 같은 상한을 다시 검사해 넘으면 아무것도 하지 않는다(`harness`가 필수 체크가 아니어도 실행 전에 막힘).
 
-## 7. 아직 실사용 검증 안 된 것
+## 7. 검증 현황
 
-`/fire` 실제 호출과 응답, 예약 작업 세션이 지정 브랜치에 푸시하는지, GitHub API 실제 수집, 병합 sha 가드 동작. 가상 검증 결과는 [verification.md](verification.md).
+- 실사용 확인(2026-12-12~13): `/fire` 호출, 예약 작업의 브랜치 푸시·PR 생성, GitHub 실제 수집, 중복 선점 방지, 독립 리뷰 통과 → 같은 sha 자동 병합, 후속 작업 자동 착수, 일일 4회 상한.
+- 가상 검증만: 수정 루프(CI 실패 → fix), 리뷰 실패 → 재수정, 실험 만료·소진·목표 달성·종료 기록 후 재사용 거부, STOP, 상한 초과 설정 거부는 `tests/simulation.test.ts`의 가상 GitHub 전체 수명주기로, 병합 실패 기록은 스케줄러 단위 테스트로 확인. 시뮬레이터는 작업자 실행을 한 번에 끝내므로 실행 중 상태(PR 생성 전, 결과 대기)는 단위 테스트에만 있다. 결과는 [verification.md](verification.md).

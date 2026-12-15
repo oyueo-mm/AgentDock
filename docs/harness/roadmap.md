@@ -1,34 +1,32 @@
 # Harness 로드맵
 
-기존 AgentDock 개발(P0 PR #1)을 멈추지 않고 병렬로 진행한다. 상태: ✅ 완료 · 🟡 부분 · ⬜ 예정 · 🔎 실사용 검증 대기
+AgentDock 확장 개발과 병렬로 진행한다. 상태: ✅ 완료 · 🟡 부분 · ⬜ 예정 · 🔎 실사용 검증 대기 · ⏸ 사용자 승인 대기
 
-## P0 — 감지·알림 (별도 스레드 진행 중)
-완료/승인 감지, 효과음, 시스템 알림, Claude·ChatGPT 전환, 세션 관리. 하네스 작업은 P0 파일을 건드리지 않는다.
+현재(2026-12-15): **실제 자동 실행 정지**(`.harness/STOP`, PR #24, experiment.json 없음). 하네스 개발과 가상 테스트만 진행한다.
 
-## P1 — 대기열·상태 저장·기본 워크플로 엔진
-- ✅ 하네스 연구(research.md), 아키텍처·정책 문서
-- ✅ 엔진 코어: 13개 상태, 전이 표, DAG 검증, 결정론 스케줄러, 자원 잠금, 멱등 runId, 이벤트 중복 제거, 재시도·루프 한도, 예산 정지, 긴급 정지, 감사 기록, JSON 스냅샷 복구 (가상 검증)
-- ⬜ PR #1 병합 후: `src/core`의 지시문 대기열·명령 팔레트·잘못된 프로젝트 전송 방지가 엔진 `assertDispatchTarget`·프로젝트 등록을 공유하도록 연결
-- ⬜ 서비스 워커 탑재: `chrome.alarms`로 tick, 전이마다 `chrome.storage.local` 저장, P0 감지기 이벤트 → 엔진 이벤트 변환
-- ⬜ Executor: `claude-web-handoff`(Assisted) 하나만. 권한 확대 없음
+## P1 — 엔진 코어
+- ✅ 연구·아키텍처·정책 문서, 엔진 코어(상태 기계, DAG, 잠금, 멱등, 한도, 긴급 정지, 감사, 스냅샷) — 가상 검증
+- ⬜ 확장 서비스 워커 탑재(대기열·명령 팔레트와 공유) — 확장 스레드 로드맵과 맞춰 진행
 
-## P2 — 감독형 자동화
-- ✅ 클라우드 평면 스케줄러(GitHub 상태 기반, 결정론): 다음 작업 선택, 원자적 선점, 증거 기반 완료·병합 판정, 수정 라운드, 일일 디스패치 상한, 긴급 정지 (가상 검증)
-- ✅ `Harness Dispatch` 워크플로(기본 Dry Run) · `Harness Guard`(정책·워크플로 변경 차단) · `.harness/` 큐·템플릿 · 예약 작업 프롬프트
-- 🔎 실사용: 예약 작업 생성·비밀 등록 후 `/fire` 1회 시험 (사용자 설정 필요)
-- ⬜ 워크플로/설정 화면(사이드 패널과 분리): 모드, 한도, 승인 목록, 실행 기록, Dry Run, 긴급 정지
-- ⬜ 첫 자동화 활성화 시 범위·한도 확인 화면(confirmAutomation)
-- ⬜ GitHub 연동(체크 결과 → `verification.result`, PR 상태) — `api.github.com` 호스트 권한 필요(사용자 승인)
-- ⬜ `cc-routine` Executor(사용자가 만든 예약 작업 `/fire`) — `api.anthropic.com` 호스트 권한·토큰 저장 필요(사용자 승인)
-- ⬜ Context Manager: 작업 맥락 패키지·인수인계 노트 형식, Evaluator 분리, 작업별 예산
+## P2 — 하이브리드 하네스(GitHub Actions + 예약 작업)
+- ✅ 결정론 스케줄러, 원자적 선점, 증거 기반 완료 판정, 수정 라운드, 일일 상한, STOP
+- ✅ Dispatch·Guard 워크플로, `.harness/` 큐·템플릿, 예약 작업 지침 v2(구현·수정·리뷰)
+- ✅ 첫 실제 실행(PR #11), 연속 실험(PR #19 자동 구현 → 독립 리뷰 → 자동 병합 → PR #21 후속 착수, 2026-12-13)
+- ✅ 자동 병합 정책(PR #12): low 위험 docs/tests/improvement, 같은 커밋 CI+Guard+범위+독립 리뷰
+- ✅ 실험 승인 수명주기(PR #25): 만료, 총 횟수, 목표 달성 종료, 종료 상태 영속화, 실행 직전 재검사
+- ✅ 다른 저장소용 설치 도구(PR #13): 비활성 골격만 생성. 실제 활성화는 ⏸
+- ✅ 전체 수명주기 가상 시뮬레이터(가상 GitHub·작업자·리뷰어·CI), 정책 파일 검증 `validate`(CI) + 스케줄러의 상한 재검사, 승인 파일 생성 `experiment-new`
+- ⬜ 시뮬레이터에 작업자 지연(PR 생성 전·결과 대기 중 틱) 추가
+- ✅ 하네스 워크플로·설치 템플릿의 액션을 Node 24 버전으로 갱신(확장 `ci.yml`·`release.yml`은 확장 스레드 범위)
+- ⏸ 수정 루프 실사용 실험: 새 experiment.json 승인 + STOP 제거 필요
+- ⏸ PR #21(harness-ops-guide): 리뷰 디스패치가 정지 중이라 대기
 
-## P3 — 자율 개발
-- ⬜ `gh-actions` Executor(claude-code-action / Codex), Planner 자동 분해, 멀티 에이전트(독립 작업만 병렬, 브랜치 잠금)
-- ⬜ IdeaDock 입력 연동, 고급 워크플로 편집기, 동적 병렬도
-- ⬜ 선택: Agent SDK / `codex exec` Executor(사용자 API 키, 별도 과금 명시)
+## P3 — 확장
+- ⬜ 확장 UI의 하네스 상태 화면(읽기 전용 표시부터) — `api.github.com` 호스트 권한 필요 시 ⏸
+- ⬜ 다중 저장소 실제 운영 — ⏸
+- ⬜ 별도 과금 경로(API 키, 추가 크레딧) — 명시 승인 전까지 사용하지 않음
 
-## 사용자 결정이 필요한 항목 (모아서 요청)
-1. 예약 작업 생성 + Actions 비밀(`HARNESS_ROUTINE_FIRE_URL`, `HARNESS_ROUTINE_TOKEN`)·변수(`HARNESS_LIVE`) 등록 — 절차는 [hybrid-harness.md §4](hybrid-harness.md). 결정됨(2026-12-12): 토큰은 확장이 아니라 Actions Secrets에 둔다.
-2. main 브랜치 보호 필수 체크에 `guard` 추가(확장 스레드가 `check`와 함께 요청 중).
-3. 확장 P2의 GitHub 상태 표시용 호스트 권한 `https://api.github.com/*` (읽기 전용) — 필요해질 때 요청.
-4. 별도 과금 경로(API 키, 추가 사용 크레딧)는 명시 승인 전까지 비활성.
+## 다시 실행하려면 (사용자)
+1. `experiment-new`로 만든 승인 파일과 STOP 삭제를 한 PR로 검토·병합한다.
+2. 저장소 변수 `HARNESS_LIVE=true`가 있는지 확인한다(지웠다면 다시 만든다).
+3. 실행 중 멈추려면 `.harness/STOP`을 다시 추가하는 PR을 병합한다.
