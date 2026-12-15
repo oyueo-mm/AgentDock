@@ -9,6 +9,13 @@ import { cleanName, cycleGroupMode, displayLabel, groupMembers, groupSessions, m
 import { initIdeaDockUi } from './ideadock-ui';
 import { initSnapPromptUi } from './snapprompt-ui';
 import { FEEDBACK_LABEL, type FeedbackKind } from '../core/report';
+
+// Apply the last-used theme/compact view before the first state load, to avoid a flash of the wrong theme.
+try {
+  const a = JSON.parse(localStorage.getItem('ad.appearance') ?? 'null') as { theme?: string; compact?: boolean } | null;
+  if (a?.theme === 'light' || a?.theme === 'dark') document.documentElement.dataset.theme = a.theme;
+  if (a?.compact) document.body.classList.add('compact');
+} catch { /* ignore */ }
 import { githubBad, githubLine, initWorkspaceUi, linkButtons, loadWorkspace } from './workspace-ui';
 
 const MODE_ICON: Record<AlertMode, string> = { all: '🔔', attention: '❗', off: '🔕' };
@@ -337,6 +344,7 @@ function renderHistory(state: PersistedState) {
 /** Theme and compact view are panel-only; they never change detection or alerts. */
 function applyAppearance() {
   const t = settings.theme;
+  try { localStorage.setItem('ad.appearance', JSON.stringify({ theme: t, compact: !!settings.compact })); } catch { /* panel-only cache */ }
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   document.body.classList.toggle('compact', !!settings.compact);
   const b = $('compactBtn');

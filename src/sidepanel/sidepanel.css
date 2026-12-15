@@ -106,10 +106,10 @@ label.file input[type=file] { font-size: 11px; max-width: 100%; }
 :root[data-theme=dark] { color-scheme: dark; }
 /* Compact: one line per session; alerts and states unchanged. */
 body.compact .sessions li { padding: 3px 4px; }
-body.compact .sessions .label { display: inline; }
+body.compact .sessions .label { display: inline-block; max-width: 60%; vertical-align: bottom; }
 body.compact .sessions .meta { display: inline; margin-left: 6px; }
 body.compact .sessions .links, body.compact .sessions .gh,
-body.compact .sessions li > button:not(.forget),
-body.compact #recBox, body.compact .health .hint-info,
+body.compact .sessions li > button:not(.forget):not(.mode-off):not(.mode-attention):not(.gfocus.on):not(.gmode),
+body.compact #recBox,
 body.compact #queueBox, body.compact #linksBox, body.compact #ideaBox, body.compact #dataBox, body.compact .palette { display: none; }
 #compactBtn.on { color: var(--working); }
