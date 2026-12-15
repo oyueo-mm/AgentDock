@@ -219,7 +219,7 @@ function startInlineEdit(label: HTMLElement, o: { value: string; placeholder: st
     if (save) apply(cleanName(input.value));
     input.replaceWith(label); // before saving: the list is not rebuilt while an edit box is open
     // Saving re-renders via the storage change; a cancel redraws what was skipped meanwhile.
-    void (save ? chrome.storage.local.set({ settings }) : load());
+    void (save ? chrome.storage.local.set({ settings }) : requestLoad());
   };
   input.onkeydown = (e) => {
     e.stopPropagation();
@@ -523,7 +523,7 @@ function onFirstOpen(box: HTMLDetailsElement | null, setup: () => Promise<void> 
 async function init() {
   await initIdeaDockUi(); // recommendations in the main list use IdeaDock data
   initSnapPromptUi(); // must be ready for SnapPrompt messages at any time
-  await load();
+  await load().catch(() => {}); // a sleepy worker must not leave the rest of the panel unset
   onFirstOpen($('ovList').closest('details'), initOverridesUi);
   // A restore reloads the panel and leaves its result message for the data section: show it right away.
   if (sessionStorage.getItem('bkDone')) await initDataUi(); else onFirstOpen($('dataBox') as HTMLDetailsElement, initDataUi);

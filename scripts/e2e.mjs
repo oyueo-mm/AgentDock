@@ -941,6 +941,7 @@ await step('performance: heartbeat-only writes do not re-render the panel; real 
       const { state } = await chrome.storage.local.get('state');
       state.heartbeats = Object.fromEntries(Object.keys(state.heartbeats ?? {}).map((k) => [k, Date.now() + i]));
       state.watch = { pageAt: Date.now(), sidebarAt: Date.now() };
+      for (const sess of Object.values(state.sessions)) sess.lastSeenAt = Date.now() + i; // what a page heartbeat writes
       await chrome.storage.local.set({ state });
     }
   });
