@@ -21,11 +21,15 @@ export interface HarnessStatus {
 }
 
 const id = (x: unknown) => (typeof x === 'string' && /^[\w.\-/]{1,100}$/.test(x) ? x : null);
-const time = (x: unknown) => (typeof x === 'string' ? Date.parse(x) || 0 : typeof x === 'number' && Number.isFinite(x) ? x : 0);
+/** Plausible times only (after 2020, at most a day ahead); anything else reads as "unknown" (0). */
+const time = (x: unknown) => {
+  const t = typeof x === 'string' ? Date.parse(x) : typeof x === 'number' ? x : NaN;
+  return Number.isFinite(t) && t > 1_577_836_800_000 && t <= Date.now() + 86_400_000 ? t : 0;
+};
 const int = (x: unknown) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 1e9 ? x : 0);
 const obj = (x: unknown): Record<string, unknown> | null => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : null);
 /** Reasons are short machine-written phrases; control characters and length are cut. */
-const text = (x: unknown, n: number) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n) : '');
+const text = (x: unknown, n: number) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, n) : '');
 
 export function parseHarnessStatus(raw: unknown): HarnessStatus | null {
   const o = obj(raw);

@@ -151,7 +151,8 @@ export function dueKinds(c: RepoCache | undefined, now: number): Kind[] {
   for (const k of FAST_KINDS) if (due(k, FAST_MS)) out.push(k);
   for (const k of ['release', 'deploy'] as Kind[]) if (due(k, SLOW_MS)) out.push(k);
   if (due('harness', SLOW_MS)) out.push('harness');
-  if (due('hstatus', FAST_MS)) out.push('hstatus');
+  // The summary only exists where a .harness folder does; a missing one is looked for rarely.
+  if (c?.data.harness && due('hstatus', c.data.hstatus === null ? SLOW_MS : FAST_MS)) out.push('hstatus');
   return out;
 }
 
@@ -214,14 +215,15 @@ export function githubEvents(before: RepoData | undefined, after: RepoData, now:
   if (!before || !Object.keys(before).length) return [];
   const out: GithubEvent[] = [];
   const a = after.ci; const b = before.ci;
-  if (a && a.status === 'completed' && (!b || b.updatedAt !== a.updatedAt || b.status !== 'completed')) {
+  // Only fields seen in both looks: a partial or private-then-public first look must not replay old history.
+  if (a && b && a.status === 'completed' && (b.updatedAt !== a.updatedAt || b.status !== 'completed')) {
     const bad = a.conclusion === 'failure' || a.conclusion === 'timed_out' || a.conclusion === 'startup_failure';
-    out.push({ at: a.updatedAt || now, kind: 'ci', text: CI_TEXT[a.conclusion ?? ''] ?? `CI ${a.conclusion ?? '완료'}`, level: bad ? 'bad' : a.conclusion === 'success' ? 'ok' : 'info', url: a.url });
-  } else if (a && a.status !== 'completed' && (!b || b.startedAt !== a.startedAt)) {
+    out.push({ at: a.updatedAt || now, kind: 'ci', text: Object.hasOwn(CI_TEXT, a.conclusion ?? '') ? CI_TEXT[a.conclusion!]! : 'CI 완료', level: bad ? 'bad' : a.conclusion === 'success' ? 'ok' : 'info', url: a.url });
+  } else if (a && b && a.status !== 'completed' && b.startedAt !== a.startedAt) {
     out.push({ at: a.startedAt || now, kind: 'ci', text: 'CI 시작', level: 'info', url: a.url });
   }
-  if (after.release && after.release.tag !== before.release?.tag) out.push({ at: after.release.at || now, kind: 'release', text: `릴리스 ${after.release.tag}`, level: 'ok' });
-  if (after.deploy && (after.deploy.at !== before.deploy?.at)) out.push({ at: after.deploy.at || now, kind: 'deploy', text: `배포 ${after.deploy.environment}`, level: 'info' });
+  if (after.release && before.release !== undefined && after.release.tag !== before.release?.tag) out.push({ at: after.release.at || now, kind: 'release', text: `릴리스 ${after.release.tag}`, level: 'ok' });
+  if (after.deploy && before.deploy !== undefined && after.deploy.at !== before.deploy?.at) out.push({ at: after.deploy.at || now, kind: 'deploy', text: `배포 ${after.deploy.environment}`, level: 'info' });
   if (after.pushedAt && before.pushedAt && after.pushedAt !== before.pushedAt) out.push({ at: after.pushedAt, kind: 'push', text: '새 푸시', level: 'info' });
   const pa = after.prs; const pb = before.prs;
   if (pa && pb && pa.open !== pb.open) out.push({ at: now, kind: 'pr', text: `열린 PR ${pb.open} → ${pa.open}`, level: 'info' });

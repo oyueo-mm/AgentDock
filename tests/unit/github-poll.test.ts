@@ -22,7 +22,7 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   const r = responder(url, init);
   const h = new Headers({ 'x-ratelimit-remaining': String(r.remaining ?? 50), 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3600) });
   if (r.etag) h.set('etag', r.etag);
-  return new Response(r.status === 304 ? null : JSON.stringify(r.body ?? {}), { status: r.status, headers: h });
+  return new Response(r.status === 304 ? null : typeof r.body === 'string' ? r.body : JSON.stringify(r.body ?? {}), { status: r.status, headers: h });
 });
 
 const { pollGithub, watchedRepos } = await import('../../src/background/github');
@@ -55,7 +55,7 @@ describe('github poller', () => {
       return { status: 200, body: [] };
     };
     await pollGithub();
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app', '/repos/acme/app/pulls', '/repos/acme/app/actions/runs', '/repos/acme/app/releases', '/repos/acme/app/deployments', '/repos/acme/app/contents/.harness', '/repos/acme/app/contents/.harness/status.json']);
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app', '/repos/acme/app/pulls', '/repos/acme/app/actions/runs', '/repos/acme/app/releases', '/repos/acme/app/deployments', '/repos/acme/app/contents/.harness']);
     expect(calls[2]!.url).toContain('branch=main');
     for (const c of calls) {
       expect(c.url.startsWith('https://api.github.com/')).toBe(true);
@@ -66,7 +66,8 @@ describe('github poller', () => {
     conclusion = 'failure';
     calls.length = 0;
     await pollGithub(true); // forced: PRs and CI again
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app/pulls', '/repos/acme/app/actions/runs']);
+    // Forced: PRs and CI again; the .harness folder seen on the first look makes its summary due too.
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(['/repos/acme/app/contents/.harness/status.json', '/repos/acme/app/pulls', '/repos/acme/app/actions/runs']);
     expect(notes.map((n) => n.title)).toEqual(['CI 실패 · acme/app']);
     expect((local.github as { repos: Record<string, { data: { prs: { open: number } } }> }).repos['acme/app']!.data.prs.open).toBe(1);
   });
@@ -92,6 +93,20 @@ describe('github poller', () => {
     await first;
     await new Promise((r) => setTimeout(r, 20));
     expect(calls.filter((c) => c.url.includes('/pulls')).length).toBe(2);
+  });
+  it('a broken harness summary file is recorded and skipped; polling and the budget are unaffected', async () => {
+    let n = 0;
+    responder = (url) => {
+      if (url.includes('/status.json')) { n++; return { status: 200, body: 'not json' as never }; }
+      if (url.includes('/contents/.harness')) return { status: 200, body: [{ name: 'STOP' }] };
+      return { status: 200, body: url.endsWith('/app') ? { default_branch: 'main' } : [] };
+    };
+    await pollGithub();
+    await pollGithub(true); // second look: folder known → summary requested
+    const g = local.github as { budget: { backoffUntil: number }; repos: Record<string, { error?: string; data: { hstatus?: unknown } }> };
+    expect(n).toBe(1);
+    expect(g.budget.backoffUntil).toBe(0);
+    expect(g.repos['acme/app']!.data.hstatus).toBeNull();
   });
   it('rate limited: stops at once and backs off', async () => {
     responder = () => ({ status: 403, body: {}, remaining: 0 });

@@ -63,14 +63,16 @@ async function poll(force: boolean) {
   const start = watched.length ? (store.rotate ?? 0) % watched.length : 0;
   store.rotate = start + 1;
   const order = [...watched.slice(start), ...watched.slice(0, start)];
-  outer: for (const w of order) {
+  let stop = false;
+  for (const w of order) {
+    if (stop) break;
     const cache: RepoCache = store.repos[w.id] ?? { data: {}, etags: {}, fetchedAt: {} };
     const before = structuredClone(cache.data);
     let kinds = dueKinds(cache, Date.now());
     if (force && !(cache.pausedUntil && Date.now() < cache.pausedUntil)) kinds = [...new Set([...kinds, 'pulls', 'runs'] as const)];
     for (const kind of kinds) {
       const now = Date.now();
-      if (!canCall(store.budget, now)) break outer;
+      if (!canCall(store.budget, now)) { stop = true; break; }
       let status = 0;
       let remaining: number | null = null;
       let reset: number | null = null;
@@ -86,13 +88,29 @@ async function poll(force: boolean) {
         if (!Number.isFinite(remaining)) remaining = null;
         if (!Number.isFinite(reset)) reset = null;
         if (status === 200) {
-          const body = await res.text();
-          if (body.length > (kind === 'hstatus' ? 256_000 : 2_000_000)) throw new Error('response too large');
-          Object.assign(cache.data, extract(kind, JSON.parse(body)));
-          const et = res.headers.get('etag');
-          if (et && et.length < 200) cache.etags[kind] = et;
+          // A bad body (too big, not JSON) is this file's problem, not the network's: record it and move on
+          // without backing off, so one broken file in a linked repository can't stop the other checks.
+          const cap = kind === 'hstatus' ? 256_000 : 2_000_000;
+          let parsed: unknown;
+          try {
+            if (Number(res.headers.get('content-length') ?? 0) > cap) throw new Error('too large');
+            const body = await res.text();
+            if (body.length > cap) throw new Error('too large');
+            parsed = JSON.parse(body);
+          } catch {
+            parsed = undefined;
+            void res.body?.cancel().catch(() => {});
+          }
           cache.fetchedAt[kind] = now;
-          cache.error = undefined;
+          if (parsed === undefined) {
+            cache.error = `bad response (${kind})`;
+            if (kind === 'hstatus') cache.data.hstatus = null;
+          } else {
+            Object.assign(cache.data, extract(kind, parsed));
+            const et = res.headers.get('etag');
+            if (et && et.length < 200) cache.etags[kind] = et;
+            cache.error = undefined;
+          }
         } else if (status === 304) {
           cache.fetchedAt[kind] = now; // unchanged; unauthenticated 304s still count against the limit
         } else if (status === 404 && (kind === 'harness' || kind === 'hstatus')) {
@@ -113,7 +131,7 @@ async function poll(force: boolean) {
       }
       store.budget = afterResponse(store.budget, now, status, remaining, reset);
       if (cache.data.private) { cache.pausedUntil = now + NOT_FOUND_RETRY_MS; cache.data = { private: true }; cache.etags = {}; }
-      if (status === 0 || status === 403 || status === 429 || status >= 500) { store.repos[w.id] = cache; break outer; }
+      if (status === 0 || status === 403 || status === 429 || status >= 500) { stop = true; break; }
       if (cache.error === 'not-found' || cache.data.private) break;
     }
     cache.events = appendEvents(cache.events, githubEvents(before, cache.data, Date.now()));

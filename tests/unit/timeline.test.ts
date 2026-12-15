@@ -3,7 +3,7 @@ import { parseHarnessStatus } from '../../src/core/harness-status';
 import { projectTimeline } from '../../src/core/timeline';
 
 const P = 'claude-code-web:/code/project/p1';
-const T = 1_800_000_000_000;
+const T = Date.now() - 86_400_000;
 
 describe('harness status file', () => {
   it('keeps ids, states, numbers and times only; rejects other schemas', () => {
@@ -23,6 +23,8 @@ describe('harness status file', () => {
     expect(h?.stalls[0]!.reason).toBe('waiting  for merge');
     expect(h?.budget).toEqual({ dayLimit: 4, usedToday: 2, windowResetAt: null });
     expect(parseHarnessStatus({ schema: 2 })).toBeNull();
+    const odd = parseHarnessStatus({ schema: 1, updatedAt: 1e20, tasks: [{ id: 'z', state: 'done', updatedAt: -5 }], stalls: [{ taskId: 'z', reason: 'a\u202eb', since: '9999-01-01' }] });
+    expect([odd?.updatedAt, odd?.tasks[0]!.updatedAt, odd?.stalls[0]!.since, odd?.stalls[0]!.reason]).toEqual([0, 0, 0, 'a b']);
     expect(parseHarnessStatus('x')).toBeNull();
   });
 });
@@ -35,6 +37,10 @@ describe('github events and project timeline', () => {
     const ev = githubEvents(before, after, T + 120_000);
     expect(ev.map((e) => [e.kind, e.text, e.level])).toEqual([['ci', 'CI 실패', 'bad'], ['release', '릴리스 v2', 'ok'], ['pr', '열린 PR 1 → 2', 'info']]);
     expect(githubEvents(after, after, T + 1)).toEqual([]);
+    // A partial first look (only repo info) or a private-then-public repo replays nothing.
+    expect(githubEvents({ defaultBranch: 'main' }, after, T)).toEqual([{ at: T, kind: 'pr', text: '열린 PR 0 → 2', level: 'info' }].slice(0, 0));
+    expect(githubEvents({ private: true }, after, T)).toEqual([]);
+    expect(githubEvents({ ...before, ci: { ...before.ci, status: 'completed', conclusion: 'success', updatedAt: T } }, { ...before, ci: { status: 'completed', conclusion: 'constructor', startedAt: T, updatedAt: T + 5 } }, T)[0]!.text).toBe('CI 완료');
     expect(appendEvents(Array.from({ length: 70 }, (_, i) => ({ at: i, kind: 'push' as const, text: 'x', level: 'info' as const })), []).length).toBe(MAX_EVENTS);
   });
   it('merges Claude alerts with GitHub/harness items, newest first, inferred ones marked', () => {
