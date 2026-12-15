@@ -46,3 +46,6 @@ jobs:
       - name: Publish GitHub Release (pre-release while < 1.0)
         env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ steps.v.outputs.tag }}' }
         run: gh release create "$TAG" release/*.zip release/SHA256SUMS --target "$GITHUB_SHA" --title "AgentDock $TAG" --generate-notes --prerelease
+      - name: Check the published release the way the updater will
+        env: { AGENTDOCK_HOME: '${{ runner.temp }}/agentdock' }
+        run: node tools/updater/agentdock-update.mjs verify

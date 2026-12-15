@@ -32,3 +32,16 @@ jobs:
           name: agentdock-extension
           path: release/*.zip
           retention-days: 14
+  # Not a required check (network to GitHub can be rate limited): the updater verifies the latest
+  # real release exactly as on a user's PC — public attestations API, official `gh attestation verify`,
+  # no token (the updater strips GH_TOKEN/GITHUB_TOKEN and uses an empty gh config).
+  provenance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: gh --version
+      - name: Verify the latest release like the updater does
+        env: { AGENTDOCK_HOME: '${{ runner.temp }}/agentdock' }
+        run: node tools/updater/agentdock-update.mjs verify

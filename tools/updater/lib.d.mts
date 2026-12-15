@@ -18,3 +18,8 @@ export function securitySurface(m: object): Record<string, string[] | string>;
 export function permissionDiff(a: object, b: object): { changed: boolean; expanded: boolean; fields: Array<{ field: string; added: string[]; removed: string[] }> };
 export function validateManifest(m: unknown, o: { expectVersion?: string; installed?: { key?: string } | null }): string[];
 export function treeHash(files: Array<{ path: string; data: Uint8Array }>): string;
+export const PROVENANCE: { repoUri: string; signerWorkflow: string; issuer: string; minGh: string };
+export function attestationsUrl(hex: string, api?: string): string;
+export function bundlesFrom(body: unknown): object[];
+export function ghVersionOk(text: string): boolean;
+export function checkProvenance(results: unknown, o: { sha256: string; version: string }): { ok: boolean; reason?: string; ref?: string; run?: string };
