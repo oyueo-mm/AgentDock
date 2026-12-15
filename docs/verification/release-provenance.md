@@ -18,3 +18,4 @@ GitHub 웹: 저장소 → Actions → Attestations 에서도 확인 가능.
 
 ## 확인 기록
 - 2026-12-15 v0.16.1: 두 zip 모두 digest 일치, GitHub attestations API에 증명 1건씩(in-toto) 존재 확인. 작업 환경 네트워크 제한(Sigstore TUF 호스트 차단)으로 `gh attestation verify` 전체 서명 검증은 여기서 실행하지 못함 → 체크리스트 N(선택)으로 사용자 PC에서 확인.
+- 2026-12-15 v0.17.0: 게시 후 검증 단계가 익명 API 한도(러너 IP 403)로 실패(릴리스 자체는 정상, 증명 1건 확인). 게시 전 job 토큰으로 gh attestation verify 하도록 변경.
