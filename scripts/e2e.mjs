@@ -20,7 +20,9 @@ await ctx.route('https://claude.ai/**', (r) => r.fulfill({ status: 200, contentT
 // Fake GitHub release list (no real request to GitHub in tests).
 let releaseRequests = 0;
 let releaseHeaders = {};
+const githubPaths = [];
 await ctx.route('https://api.github.com/**', (r) => {
+  githubPaths.push(new URL(r.request().url()).pathname);
   releaseRequests++;
   releaseHeaders = r.request().headers();
   r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify([
@@ -870,6 +872,28 @@ await step('health hints: none while watched; "no tab" warning and long-run hint
   await panel.waitForFunction(() => { const l = document.querySelectorAll('#health li'); return l.length === 1 && l[0].className === 'hint-warn' && /Claude Code 탭 다시 연결/.test(l[0].textContent); });
   await edit({ sessions: { [LR]: null }, watchAgeMs: 0 });
   await panel.waitForFunction(() => document.getElementById('health').hidden);
+  await panel.close();
+});
+await step('GitHub status: off by default (no repository calls), link form is not reset by live updates', async () => {
+  const panel = await ctx.newPage();
+  await panel.goto(`chrome-extension://${new URL(sw.url()).host}/sidepanel/sidepanel.html`);
+  await panel.waitForFunction(() => document.body.dataset.ready === '1');
+  await panel.evaluate(() => { document.getElementById('linksBox').open = true; });
+  await panel.waitForFunction(() => /GitHub 조회: 꺼짐/.test(document.getElementById('ghStatus').textContent));
+  await panel.fill('#l-github', 'https://github.com/acme/app');
+  await panel.check('#l-watch');
+  // Live state updates (heartbeats, sidebar) re-render the panel; typing must survive them.
+  await page.evaluate(() => window.fake.project('실행 중'));
+  await waitFor('w', async () => (await state()).sessions[PK]?.state === 'working');
+  await page.evaluate(() => window.fake.project(''));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await panel.inputValue('#l-github'), 'https://github.com/acme/app');
+  assert.equal(await panel.isChecked('#l-watch'), true);
+  // Without the optional permission nothing but the release list is ever requested.
+  await sw.evaluate(() => chrome.alarms.get('github').then((a) => a && chrome.alarms.create('github', { when: Date.now() + 50, periodInMinutes: 5 })));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(githubPaths.every((p) => p === '/repos/oyueo-mm/AgentDock/releases'), JSON.stringify(githubPaths));
+  assert.deepEqual((await sw.evaluate(() => chrome.permissions.getAll())).origins.filter((o) => o.includes('github')), []);
   await panel.close();
 });
 await step('tab closed while working -> disconnected, never completed', async () => {

@@ -68,10 +68,12 @@
       <select id="lProject"></select>
       <label>ChatGPT <input id="l-chatgpt" type="url" placeholder="https://chatgpt.com/..." /></label>
       <label>Codex <input id="l-codex" type="url" placeholder="https://chatgpt.com/codex/..." /></label>
-      <label>GitHub <input id="l-github" type="url" placeholder="https://github.com/..." /></label>
+      <label>GitHub <input id="l-github" type="url" placeholder="https://github.com/소유자/저장소" /></label>
+      <label title="저장할 때 api.github.com 접근 권한을 한 번 묻습니다. 토큰·쿠키·로그인 정보는 쓰지 않고, 비공개 저장소는 조회하지 않습니다."><input type="checkbox" id="l-watch" /> 이 저장소의 PR·CI·릴리스·배포 상태 보기 (공개 저장소만, 인증 없이 읽기 전용)</label>
       <label>Preview <input id="l-preview" type="url" /></label>
       <label>Production <input id="l-production" type="url" /></label>
       <div class="row"><button id="lSave">저장</button><span id="lMsg" class="muted"></span></div>
+      <p class="muted"><span id="ghStatus"></span> <button id="ghRevoke" class="ghost" hidden>GitHub 접근 권한 해제</button></p>
     </div>
   </details>
 

@@ -91,3 +91,8 @@ label.file input[type=file] { font-size: 11px; max-width: 100%; }
 .group { padding: 0 5px; font-size: 12px; opacity: 0; }
 .sessions li:hover .group, .group:focus-visible { opacity: 1; }
 .gfocus.on { color: var(--attention); }
+/* v0.15.0: GitHub-inferred status (kept visually apart from the Claude state) */
+.gh { display: block; font-size: 11px; padding: 1px 0; text-align: left; border-left: 3px solid var(--line); padding-left: 6px; margin-top: 2px; }
+.gh-bad { border-left-color: var(--attention); color: var(--attention); }
+.gh-busy { border-left-color: var(--working); }
+.gh-wait { border-left-color: #f9ab00; }

@@ -20,4 +20,4 @@
 - ✅ 작업 공간 저장/복원 (v0.10.0) · 창 나란히 배치 (v0.11.0) · ✅ 정체/연결 진단 (v0.13.0)
 
 ## Phase 3 — 생태계
-- ✅ 생산성 분석 (v0.10.0) · ✅ IdeaDock (v0.5.0) · ✅ SnapPrompt (v0.7~0.8) · ⬜ 사용량(수동/공식 방식) · ⬜ GitHub PR/CI ([integrations/snapprompt.md](integrations/snapprompt.md))
+- ✅ 생산성 분석 (v0.10.0) · ✅ IdeaDock (v0.5.0) · ✅ SnapPrompt (v0.7~0.8) · ⬜ 사용량(수동/공식 방식) · ✅ GitHub PR/CI (v0.15.0, 공개 저장소) ([integrations/snapprompt.md](integrations/snapprompt.md))

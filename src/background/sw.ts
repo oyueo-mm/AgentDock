@@ -11,6 +11,7 @@ import { playSound } from './sound';
 import { CHECK_PERIOD_MINUTES, checkForUpdate, type UpdateState } from './update-check';
 import { checkLocalUpdate, confirmLocalUpdate, finishLocalUpdate } from './local-update';
 import { claudeUrl } from '../core/backup';
+import { pollGithub } from './github';
 import { cleanArea, MAX_TILES, tileLayout } from '../core/layout';
 import { recordAlert } from '../core/stats';
 import { getSettings, statLabel, touchStats, withState, type PersistedState } from './storage';
@@ -331,6 +332,11 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
     case 'panel:local-update-confirm':
       void confirmLocalUpdate(String((msg as PanelMessage & { version?: string }).version ?? '')).then((s) => reply(s));
       return true;
+    case 'panel:github-refresh': {
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
+      void pollGithub(!!(msg as PanelMessage & { force?: boolean }).force).then(() => reply({ ok: true }), () => reply({ ok: false }));
+      return true;
+    }
     case 'panel:tile': {
       const m = msg as PanelMessage & { urls?: unknown; area?: unknown };
       if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
@@ -646,6 +652,9 @@ async function runUpdateCheck(manual: boolean): Promise<UpdateState> {
 chrome.alarms.create('update-check', { periodInMinutes: CHECK_PERIOD_MINUTES, delayInMinutes: 1 });
 // Files replaced on disk by the local updater tool are picked up within a minute (own folder only, no network).
 chrome.alarms.create('local-update', { periodInMinutes: 1, delayInMinutes: 1 });
+// GitHub status (only with the optional api.github.com permission and repositories the user switched on).
+chrome.alarms.create('github', { periodInMinutes: 5, delayInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'github') void pollGithub(false); });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'local-update') void checkLocalUpdate(); });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'update-check') void runUpdateCheck(false); });
 chrome.notifications.onClicked.addListener((id) => {

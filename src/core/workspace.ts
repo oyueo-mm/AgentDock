@@ -9,6 +9,8 @@ export interface ProjectLinks {
   preview?: string;
   production?: string;
   custom: Array<{ label: string; url: string }>;
+  /** The user allowed unauthenticated read-only status checks of this (public) GitHub repository. */
+  watchGithub?: boolean;
 }
 
 export type LinkKind = 'chatgpt' | 'codex' | 'github' | 'preview' | 'production';

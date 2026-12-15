@@ -1,3 +1,4 @@
+import { derive, GH_ORIGIN_PERMISSION, parseRepo, repoId, type GithubStore } from '../core/github';
 import { displayLabel, projectKeyOf } from '../core/alert-policy';
 import { openSnapPrompt } from './snapprompt-ui';
 import { deleteImages, getImages, pruneImages } from './snap-store';
@@ -14,6 +15,7 @@ const send = <T = unknown>(msg: object) => chrome.runtime.sendMessage(msg) as Pr
 const KINDS: LinkKind[] = ['chatgpt', 'codex', 'github', 'preview', 'production'];
 
 export interface WorkspaceData {
+  github: GithubStore | null;
   sessions: SessionRecord[];
   queue: QueueItem[];
   links: Record<string, ProjectLinks>;
@@ -22,15 +24,15 @@ export interface WorkspaceData {
 
 let savesInFlight = 0;
 let pruned = false;
-let data: WorkspaceData = { sessions: [], queue: [], links: {}, settings: undefined as unknown as Settings };
+let data: WorkspaceData = { github: null, sessions: [], queue: [], links: {}, settings: undefined as unknown as Settings };
 
 export async function loadWorkspace(sessions: SessionRecord[], settings: Settings): Promise<WorkspaceData> {
-  const r = await chrome.storage.local.get(['queue', 'links']);
+  const r = await chrome.storage.local.get(['queue', 'links', 'github']);
   // While a queue save is in flight, memory is newer than what this read returned.
   const queue = savesInFlight ? data.queue : (r.queue as QueueItem[] | undefined) ?? [];
   // User-chosen project names apply everywhere the panel names a project.
   sessions = sessions.map((s) => ({ ...s, label: displayLabel(settings, s.sessionKey, s.label) }));
-  data = { sessions, settings, queue, links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
+  data = { github: (r.github as GithubStore | undefined) ?? null, sessions, settings, queue, links: (r.links as Record<string, ProjectLinks> | undefined) ?? {} };
   renderRecommendations();
   renderQueue();
   renderProjectSelects();
@@ -38,6 +40,7 @@ export async function loadWorkspace(sessions: SessionRecord[], settings: Setting
     pruned = true; // once per panel start, not on every storage change
     void pruneImages(new Set(data.queue.filter((x) => x.images).map((x) => x.id))).catch(() => {});
   }
+  await renderGithubStatus(); // sets ghGranted before the session list renders GitHub lines
   onWorkspaceLoaded?.(data);
   return data;
 }
@@ -116,6 +119,42 @@ export function linkButtons(sessionKey: string): HTMLElement | null {
   return wrap.childElementCount ? wrap : null;
 }
 
+async function renderGithubStatus() {
+  const granted = await chrome.permissions.contains({ origins: [GH_ORIGIN_PERMISSION] }).catch(() => false);
+  ghGranted = granted;
+  const watched = Object.values(data.links).filter((l) => l.watchGithub).length;
+  const b = data.github?.budget;
+  const wait = b && b.backoffUntil > Date.now() ? ` · 요청 제한으로 ${Math.ceil((b.backoffUntil - Date.now()) / 60_000)}분 대기` : '';
+  $('ghStatus').textContent = granted
+    ? `GitHub 조회: 허용됨 · 저장소 ${watched}개 (최대 5개, 15분마다 PR·CI, 2시간마다 릴리스·배포)${wait}`
+    : 'GitHub 조회: 꺼짐 (저장소 상태 보기를 켜고 저장하면 권한을 묻습니다)';
+  $('ghRevoke').hidden = !granted;
+}
+
+/** GitHub-inferred status for a project (kept visibly apart from the Claude session state). */
+export function githubLine(sessionKey: string): HTMLElement | null {
+  if (!ghGranted) return null;
+  const l = data.links[projectKeyOf(sessionKey)];
+  const ref = l?.watchGithub ? parseRepo(l.github) : null;
+  if (!ref) return null;
+  const cache = data.github?.repos[repoId(ref)];
+  const d = derive(cache, Date.now());
+  const b = document.createElement('button');
+  b.className = `ghost gh gh-${d.level}`;
+  b.textContent = `GitHub 기준 · ${d.summary}`;
+  b.title = 'GitHub 공개 API로 확인한 저장소 상태입니다(인증 없음). Claude 세션의 실제 상태와는 별개입니다. 클릭하면 GitHub를 엽니다.';
+  const url = cache?.data.ci?.url && d.signals.some((s) => s.startsWith('ci-')) ? cache.data.ci.url : `https://github.com/${ref.owner}/${ref.repo}`;
+  b.onclick = (e) => { e.stopPropagation(); void send({ type: 'panel:open-link', url }); };
+  return b;
+}
+
+/** Projects whose GitHub state needs a look (CI failed or stalled), for group headers. */
+export function githubBad(projectKey: string): boolean {
+  const l = data.links[projectKey];
+  const ref = l?.watchGithub ? parseRepo(l.github) : null;
+  return ghGranted && !!ref && derive(data.github?.repos[repoId(ref)], Date.now()).level === 'bad';
+}
+
 // ---------- recommendations ----------
 
 const WHY: Record<Recommendation['why'], string> = {
@@ -164,8 +203,17 @@ function renderProjectSelects() {
     sel.replaceChildren(...projects().map((p) => new Option(p.label, p.key)));
     if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
   }
-  fillLinkForm();
+  // Refill only when the chosen project changes: state updates arrive every few seconds and must not
+  // wipe what the user is typing.
+  // Outside changes (backup restore, another panel) refill too, unless the user has unsaved edits.
+  const key = $<HTMLSelectElement>('lProject').value;
+  if (key !== filledKey || (!formDirty && JSON.stringify(data.links[key] ?? null) !== filledJson)) fillLinkForm();
 }
+
+let filledKey: string | null = null;
+let ghGranted = false;
+let filledJson = '';
+let formDirty = false;
 
 async function activeClaudeKey(): Promise<string | null> {
   // URLs are readable only for claude.ai tabs (host permission); other sites read as undefined.
@@ -243,14 +291,19 @@ function renderQueue() {
 
 function fillLinkForm() {
   const key = $<HTMLSelectElement>('lProject').value;
+  filledKey = key;
+  formDirty = false;
   const l = data.links[key];
+  filledJson = JSON.stringify(l ?? null);
   for (const k of KINDS) $<HTMLInputElement>(`l-${k}`).value = l?.[k] ?? '';
+  $<HTMLInputElement>('l-watch').checked = !!l?.watchGithub;
 }
 
-async function saveLinks() {
+async function saveLinks(githubGranted: boolean) {
   const key = $<HTMLSelectElement>('lProject').value;
   if (!key) return;
   const next: ProjectLinks = { custom: data.links[key]?.custom ?? [] };
+  const wantWatch = $<HTMLInputElement>('l-watch').checked;
   const bad: string[] = [];
   for (const k of KINDS) {
     const v = $<HTMLInputElement>(`l-${k}`).value.trim();
@@ -259,9 +312,21 @@ async function saveLinks() {
     if (u) next[k] = u; else bad.push(LINK_LABEL[k]);
   }
   if (bad.length) { $('lMsg').textContent = `주소 형식 오류: ${bad.join(', ')}`; return; }
+  let msg = '저장했습니다.';
+  if (wantWatch) {
+    if (!parseRepo(next.github)) msg = '저장했습니다. GitHub 상태를 보려면 https://github.com/소유자/저장소 형식의 주소가 필요합니다.';
+    else if (!githubGranted) msg = '저장했습니다. api.github.com 접근을 허용하지 않아 GitHub 상태는 꺼 두었습니다.';
+    else next.watchGithub = true;
+  }
   data.links = { ...data.links, [key]: next };
   await chrome.storage.local.set({ links: data.links });
-  $('lMsg').textContent = '저장했습니다.';
+  formDirty = false;
+  filledJson = JSON.stringify(next);
+  if (next.watchGithub) {
+    msg = '저장했습니다. GitHub 상태를 가져오는 중… (공개 저장소만, 인증 없음)';
+    void send({ type: 'panel:github-refresh', force: true });
+  }
+  $('lMsg').textContent = msg;
   onWorkspaceLoaded?.(data);
 }
 
@@ -295,7 +360,18 @@ export function initWorkspaceUi(extraCommands: () => Command[]) {
     });
   };
   $('lProject').onchange = fillLinkForm;
-  $('lSave').onclick = () => void saveLinks();
+  $('ghRevoke').onclick = () => void chrome.permissions.remove({ origins: [GH_ORIGIN_PERMISSION] }).then(async () => {
+    await chrome.storage.local.remove('github');
+    data.github = null;
+    await renderGithubStatus();
+  });
+  $('linksBox').addEventListener('input', () => { formDirty = true; });
+  void renderGithubStatus();
+  $('lSave').onclick = () => {
+    // The permission prompt must start from this click (a user gesture), before anything is awaited.
+    if (!$<HTMLInputElement>('l-watch').checked) { void saveLinks(false); return; }
+    void chrome.permissions.request({ origins: [GH_ORIGIN_PERMISSION] }).then((ok) => saveLinks(ok), () => saveLinks(false));
+  };
 
   const input = $<HTMLInputElement>('cmd');
   const list = $('cmdList');
