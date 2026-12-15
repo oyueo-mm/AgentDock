@@ -40,7 +40,7 @@ export async function loadWorkspace(sessions: SessionRecord[], settings: Setting
     pruned = true; // once per panel start, not on every storage change
     void pruneImages(new Set(data.queue.filter((x) => x.images).map((x) => x.id))).catch(() => {});
   }
-  void renderGithubStatus();
+  await renderGithubStatus(); // sets ghGranted before the session list renders GitHub lines
   onWorkspaceLoaded?.(data);
   return data;
 }
@@ -121,9 +121,7 @@ export function linkButtons(sessionKey: string): HTMLElement | null {
 
 async function renderGithubStatus() {
   const granted = await chrome.permissions.contains({ origins: [GH_ORIGIN_PERMISSION] }).catch(() => false);
-  const changed = granted !== ghGranted;
   ghGranted = granted;
-  if (changed) onWorkspaceLoaded?.(data);
   const watched = Object.values(data.links).filter((l) => l.watchGithub).length;
   const b = data.github?.budget;
   const wait = b && b.backoffUntil > Date.now() ? ` · 요청 제한으로 ${Math.ceil((b.backoffUntil - Date.now()) / 60_000)}분 대기` : '';
