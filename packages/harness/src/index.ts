@@ -15,3 +15,7 @@ export { experimentCapErrors } from './github/policy.js';
 export type { NewExperimentInput } from './github/validate.js';
 export { summarizeFleet, renderFleet } from './github/fleet.js';
 export type { FleetRepo, FleetRow, FleetRun, FleetSummary } from './github/fleet.js';
+export { fleetGate, validateFleetConfig, FLEET_MAX_ACCOUNT_BUDGET } from './github/fleet-budget.js';
+export type { FleetConfig, FleetUsage, FleetGateResult } from './github/fleet-budget.js';
+export { toStatusFile, statusFingerprint, buildReport, buildTimeline, recommendNext, dependencyGraph, renderPeriodReport, REPORT_VERSION, STALL_HOURS } from './github/report.js';
+export type { HarnessStatusFile, StatusTaskState, HarnessReport, TimelineEvent, TimelineKind, Stall, StallOwner, Recommendation, RunState } from './github/report.js';

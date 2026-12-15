@@ -86,6 +86,9 @@ export interface PullFact {
   /** Head repo == base repo. Fork PRs are ignored entirely. */
   sameRepo: boolean;
   createdAt: string;
+  /** Merge / close times when known (timeline and reports only; never used for decisions). */
+  mergedAt?: string | null;
+  closedAt?: string | null;
   /** Oldest → newest. Last entry is the head commit. */
   commits: CommitFact[];
   /** Changed files (new and previous names) of an open same-repo harness PR. Collected by the trusted plan job. */
@@ -109,6 +112,12 @@ export interface GitHubFacts {
   reviews?: ReviewFact[];
   /** Experiments whose end was recorded (`harness-state/<id>/<state>` refs). An ended id never restarts. */
   endedExperiments?: { id: string; state: string }[];
+  /**
+   * Shared account budget across repositories (`.harness/fleet.json`), evaluated by `fleetGate`
+   * before planning. Absent → this repo is not part of a fleet. `allow: false` blocks every AI
+   * dispatch (start/fix/review); merges of verified work still proceed (no AI usage).
+   */
+  fleet?: { allow: boolean; reason: string };
 }
 
 export type HarnessTaskState =

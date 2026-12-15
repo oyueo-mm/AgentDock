@@ -59,6 +59,10 @@ jobs:
           node packages/harness/dist/harness-cli.mjs plan --config .harness/config.json --queue .harness/queue.json \
             --experiment .harness/experiment.json --facts facts.json --out decision.json --summary summary.md $LIVE_FLAG
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          # read-only daily report (GitHub-inferred): dashboard data + stalls + next task; never affects the decision
+          node packages/harness/dist/harness-cli.mjs report --config .harness/config.json --queue .harness/queue.json --experiment .harness/experiment.json \
+            --facts facts.json --out report.json --status status.json --markdown daily --md report.md \
+            && cat report.md >> "$GITHUB_STEP_SUMMARY" || echo "::warning::report generation failed (decision unaffected)"
           echo "action=$(jq -r .decision.action decision.json)" >> "$GITHUB_OUTPUT"
           echo "live=$(jq -r .live decision.json)" >> "$GITHUB_OUTPUT"
           echo "exp_id=$(jq -r '.experiment.id // ""' decision.json)" >> "$GITHUB_OUTPUT"
@@ -68,7 +72,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: harness-decision
-          path: decision.json
+          path: |
+            decision.json
+            report.json
+            status.json
+          if-no-files-found: warn
           retention-days: 7
 
   merge:
@@ -258,3 +266,42 @@ jobs:
           else
             cat err.txt; exit 1
           fi
+
+  status:
+    # Read-only summary for dashboards: .harness/status.json on branch `harness-status` (never the base branch).
+    # Ids, states, numbers and times only. Written only when something other than updatedAt changed.
+    # A GITHUB_TOKEN write triggers no workflows. Failure here never affects planning or acting.
+    needs: plan
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: harness-decision
+      - name: Publish status summary
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -s status.json ] || { echo "no status.json"; exit 0; }
+          r="repos/$GITHUB_REPOSITORY"
+          branch=harness-status
+          if ! gh api "$r/git/ref/heads/$branch" > /dev/null 2>&1; then
+            gh api -X POST "$r/git/refs" -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" > /dev/null
+          fi
+          old_sha=""
+          if cur=$(gh api "$r/contents/.harness/status.json?ref=$branch" 2>/dev/null); then
+            old_sha=$(jq -r .sha <<<"$cur")
+            if [ "$(jq -r .content <<<"$cur" | base64 -d | jq -S 'del(.updatedAt)')" = "$(jq -S 'del(.updatedAt)' status.json)" ]; then
+              echo "status unchanged"; exit 0
+            fi
+          fi
+          args=(-X PUT "$r/contents/.harness/status.json" -f message="harness status $(jq -r .updatedAt status.json)" \
+            -f branch="$branch" -f content="$(base64 -w0 status.json)")
+          [ -n "$old_sha" ] && args+=(-f sha="$old_sha")
+          gh api "${args[@]}" > /dev/null
+          echo "published status.json to $branch" >> "$GITHUB_STEP_SUMMARY"
