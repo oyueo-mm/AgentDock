@@ -67,6 +67,25 @@ describe('fleet overview', () => {
     expect(s.problems.join('\n')).toMatch(/listed twice/);
   });
 
+  it('malformed files are reported, not thrown; an over-cap approval is a problem even without facts', () => {
+    const dup: Queue = { version: 1, tasks: [queue.tasks[0]!, queue.tasks[0]!] };
+    const bad = { ...liveCfg(), autoMergeRisks: 'low', maxDispatchPerDay: 'x' } as unknown as HarnessConfig;
+    const s = summarizeFleet(
+      [
+        { repo: 'o/dup', cfg: liveCfg(), queue: dup, experiment: exp(), stop: false, facts },
+        { repo: 'o/cfg', cfg: bad, queue, experiment: exp(), stop: false },
+        { repo: 'o/exp', cfg: liveCfg(), queue, experiment: exp({ maxDispatches: 999 }), stop: false },
+      ],
+      20,
+    );
+    const p = s.problems.join('\n');
+    expect(p).toMatch(/o\/dup: queue: duplicate task id a/);
+    expect(p).toMatch(/o\/cfg: config: autoMergeRisks/);
+    expect(p).toMatch(/o\/exp: experiment: maxDispatches must be 1\.\.20/);
+    expect(s.rows.every((r) => !r.canDispatch)).toBe(true);
+    expect(s.rows[1]!.dailyCap).toBe(4); // malformed cap counted at the hard maximum
+  });
+
   it('the committed AgentDock policy is stopped and valid', () => {
     const root = new URL('../../../', import.meta.url);
     const j = <T>(p: string) => JSON.parse(readFileSync(new URL(p, root), 'utf8')) as T;

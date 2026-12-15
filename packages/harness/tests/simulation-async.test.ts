@@ -76,7 +76,7 @@ describe('failure recovery', () => {
     expect(w.tick().statuses[0]!.reason).toMatch(/auto-merge of .* failed/);
   });
 
-  it('two Dispatch runs racing on the same facts claim one branch: the second sees the claim', () => {
+  it('back-to-back Dispatch runs: the second sees the first claim and does not dispatch again', () => {
     const w = new SimWorld(q(task('a')), cfg(), { a: { ci: ['success'], workerDelayMin: 120 } }, exp(), T0);
     w.tick(); // run 1 claims
     w.tick(); // run 2 (same minute) sees the claim branch → running

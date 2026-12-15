@@ -76,7 +76,8 @@ async function main(): Promise<void> {
       const eq = spec.indexOf('=');
       if (eq <= 0) throw new Error(`--repos entry must be owner/name=path: ${spec}`);
       const repo = spec.slice(0, eq);
-      const dir = spec.slice(eq + 1).replace(/\/$/, '');
+      const dir = spec.slice(eq + 1).replace(/[\\/]+$/, '') || '.';
+      if (spec.slice(eq + 1) === '/' ) throw new Error(`--repos path must be a repository checkout: ${spec}`);
       const opt = <T>(f: string): T | null => (existsSync(`${dir}/.harness/${f}`) ? readJson<T>(`${dir}/.harness/${f}`) : null);
       const factsPath = factsDir ? `${factsDir}/${repo.replace('/', '__')}.json` : null;
       return {

@@ -6,7 +6,7 @@
  */
 import { validateConfig } from './policy.js';
 import { schedule } from './scheduler.js';
-import { validateQueueFile } from './validate.js';
+import { validateExperimentFile, validateQueueFile } from './validate.js';
 import type { Experiment, ExperimentStatus, GitHubFacts, HarnessConfig, HarnessTaskState, Queue } from './types.js';
 
 export interface FleetRepo {
@@ -76,20 +76,23 @@ function row(r: FleetRepo): FleetRow {
   const base: FleetRow = { repo: r.repo, run: 'not_installed', canDispatch: false, dailyCap: 0, maxActive: 0, autoMerge: '-', problems: [] };
   if (!r.cfg) return base;
   const cfg = r.cfg;
+  const cfgErrors = validateConfig(cfg).map((m) => `config: ${m}`);
+  const kinds = Array.isArray(cfg.autoMergeKinds) ? cfg.autoMergeKinds : [];
+  const risks = Array.isArray(cfg.autoMergeRisks) ? cfg.autoMergeRisks : [];
   const out: FleetRow = {
     ...base,
-    dailyCap: cfg.maxDispatchPerDay,
-    maxActive: cfg.maxActiveTasks,
-    autoMerge:
-      cfg.automation === 'autonomous' && (cfg.autoMergeKinds ?? []).length > 0
-        ? `${(cfg.autoMergeKinds ?? []).join('/')} (${cfg.autoMergeRisks.join('/')})`
-        : 'off',
-    problems: [...validateConfig(cfg).map((m) => `config: ${m}`)],
+    // A malformed cap is shown as the hard maximum so the budget check errs high.
+    dailyCap: Number.isInteger(cfg.maxDispatchPerDay) ? cfg.maxDispatchPerDay : 4,
+    maxActive: Number.isInteger(cfg.maxActiveTasks) ? cfg.maxActiveTasks : 2,
+    autoMerge: cfg.automation === 'autonomous' && kinds.length > 0 ? `${kinds.join('/')} (${risks.join('/')})` : 'off',
+    problems: cfgErrors,
   };
   if (!r.queue) out.problems.push('queue.json missing');
   else out.problems.push(...validateQueueFile(r.queue, cfg).map((m) => `queue: ${m}`));
+  if (r.experiment && r.queue) out.problems.push(...validateExperimentFile(r.experiment, r.queue).map((m) => `experiment: ${m}`));
 
-  if (r.queue && r.facts) {
+  // Only simulate on valid policy files: the scheduler throws on a malformed queue.
+  if (r.queue && r.facts && out.problems.length === 0) {
     const res = schedule(r.queue, cfg, r.facts, r.experiment);
     out.experiment = res.experiment;
     out.tasks = {};
