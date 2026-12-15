@@ -14,6 +14,8 @@ export interface PersistedState {
   heartbeats: Record<string, number>;
   lastAlertAt: Record<string, number>;
   lastAlertKey?: Record<string, string>;
+  /** v0.11.0: alerts stopped under the old fixed limit (count 5) were moved to RENOTIFY_DONE. */
+  renotifyMigrated?: boolean;
   usage?: UsageSnapshot;
   /** Per project/session sidebar signal generations (alert identity across tabs, reloads and updates). */
   projectSignals?: Record<string, ProjectSignalState>;

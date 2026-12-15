@@ -59,7 +59,7 @@ function raiseAlert(s: PersistedState, settings: Settings, session: SessionRecor
     label: target.label, read: false, renotifyCount: 0, reason, targetUrl: target.url,
   };
   s.alerts.push(alert);
-  recordAlert((s.stats ??= {}), state, statLabel(s, session.sessionKey), now);
+  recordAlert((s.stats ??= {}), state, displayLabel(settings, projectKeyOf(session.sessionKey), statLabel(s, session.sessionKey)), now);
   touchStats();
   void showSystemAlert(alert, settings, false);
   return alert;
@@ -330,11 +330,13 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, reply) => {
       return true;
     case 'panel:tile': {
       const m = msg as PanelMessage & { urls?: unknown; area?: unknown };
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
       void tileWindows(Array.isArray(m.urls) ? m.urls : [], m.area).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
       return true;
     }
     case 'panel:open-workspace': {
       const m = msg as PanelMessage & { urls?: unknown; newWindow?: boolean };
+      if (!sender.url?.startsWith(chrome.runtime.getURL('sidepanel/'))) return false; // panel only
       void openWorkspace(Array.isArray(m.urls) ? m.urls : [], !!m.newWindow).then((r) => reply(r));
       return true;
     }
@@ -415,10 +417,11 @@ async function openWorkspace(raw: unknown[], newWindow: boolean): Promise<{ reus
 async function tileWindows(raw: unknown[], rawArea: unknown): Promise<{ tiled: number; opened: number; unplaced: number } | { error: string }> {
   const area = cleanArea(rawArea);
   if (!area) return { error: 'screen' };
-  const urls = [...new Set(raw.map(claudeUrl).filter((u): u is string => !!u))].slice(0, MAX_TILES);
+  const keyOf = (u: string) => sessionKeyFromUrl(u) ?? u;
+  const seen = new Set<string>();
+  const urls = raw.map(claudeUrl).filter((u): u is string => !!u && !seen.has(keyOf(u)) && !!seen.add(keyOf(u))).slice(0, MAX_TILES);
   if (!urls.length) return { error: 'empty' };
   const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
-  const keyOf = (u: string) => sessionKeyFromUrl(u) ?? u;
   const byKey = new Map(tabs.filter((t) => t.url).map((t) => [keyOf(t.url!), t]));
   const rects = tileLayout(urls.length, area);
   const used = new Set<number>();
@@ -428,14 +431,19 @@ async function tileWindows(raw: unknown[], rawArea: unknown): Promise<{ tiled: n
     const rect = rects[i]!;
     const t = byKey.get(keyOf(u));
     let windowId: number | undefined;
-    if (t?.id !== undefined && t.windowId !== undefined) {
-      const siblings = await chrome.tabs.query({ windowId: t.windowId });
-      // Keep the tab's own window if it is alone there and not already used by an earlier tile.
-      if (siblings.length === 1 && !used.has(t.windowId)) windowId = t.windowId;
-      else windowId = (await chrome.windows.create({ tabId: t.id, focused: false }))?.id;
-    } else {
-      windowId = (await chrome.windows.create({ url: u, focused: false }))?.id;
-      opened++;
+    try {
+      if (t?.id !== undefined && t.windowId !== undefined) {
+        const siblings = await chrome.tabs.query({ windowId: t.windowId });
+        // Keep the tab's own window if it is alone there and not already used by an earlier tile.
+        if (siblings.length === 1 && !used.has(t.windowId)) windowId = t.windowId;
+        else windowId = (await chrome.windows.create({ tabId: t.id, focused: false }))?.id;
+      } else {
+        windowId = (await chrome.windows.create({ url: u, focused: false }))?.id;
+        opened++;
+      }
+    } catch {
+      unplaced++; // e.g. the tab is being dragged: skip it, keep tiling the rest
+      continue;
     }
     if (windowId === undefined) continue;
     used.add(windowId);
@@ -545,6 +553,11 @@ chrome.alarms.onAlarm.addListener((a) => {
         s.sessions[key] = { ...sess, state: 'unknown', confidence: 'high', evidence: 'heartbeat-lost', source: 'lifecycle', stateSince: now };
       }
     }
+    if (!s.renotifyMigrated) {
+      // Before v0.11.0 a count of 5 meant "finished"; keep those finished when the limit is raised.
+      for (const al of s.alerts) if (al.renotifyCount >= 5) al.renotifyCount = RENOTIFY_DONE;
+      s.renotifyMigrated = true;
+    }
     if (settings.renotifyMinutes > 0) {
       for (const al of s.alerts) {
         const sess = s.sessions[al.sessionKey];
@@ -556,6 +569,8 @@ chrome.alarms.onAlarm.addListener((a) => {
         if (now >= last) {
           al.renotifyCount++;
           await showSystemAlert(al, settings, true);
+          // Reaching the limit finishes it, so raising the limit later never revives old reminders.
+          if (al.renotifyCount >= renotifyLimit(settings)) al.renotifyCount = RENOTIFY_DONE;
         }
       }
     }

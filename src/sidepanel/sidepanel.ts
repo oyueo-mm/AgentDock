@@ -124,7 +124,8 @@ function startRename(label: HTMLElement, projectKey: string, detected: string) {
       settings = { ...settings, projectNames: names };
     }
     input.replaceWith(label); // before saving: the list is not rebuilt while a rename box is open
-    if (save) void chrome.storage.local.set({ settings }); // re-renders via storage change
+    // Saving re-renders via the storage change; a cancel redraws what was skipped meanwhile.
+    void (save ? chrome.storage.local.set({ settings }) : load());
   };
   input.onkeydown = (e) => {
     e.stopPropagation();
@@ -229,7 +230,7 @@ async function saveSettings() {
     soundEnabled: ($('soundEnabled') as HTMLInputElement).checked,
     volume: Number(($('volume') as HTMLInputElement).value),
     renotifyMinutes: Math.max(0, Number(($('renotifyMinutes') as HTMLInputElement).value) || 0),
-    renotifyMax: Math.min(10, Math.max(1, Math.round(Number(($('renotifyMax') as HTMLInputElement).value)) || 5)),
+    renotifyMax: ((n) => (Number.isFinite(n) && ($('renotifyMax') as HTMLInputElement).value !== '' ? Math.min(10, Math.max(1, Math.round(n))) : 5))(Number(($('renotifyMax') as HTMLInputElement).value)),
     doNotDisturb: ($('doNotDisturb') as HTMLInputElement).checked,
     skipWhenViewing: ($('skipWhenViewing') as HTMLInputElement).checked,
     notifyOn: { ...settings.notifyOn },
