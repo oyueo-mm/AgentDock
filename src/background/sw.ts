@@ -217,6 +217,8 @@ async function handleRemoteHeartbeat(entries: Array<{ url: string; name: string;
   const now = Date.now();
   const resync = await withState((s) => {
     if (usage) s.usage = { label: usage, at: now };
+    // Health hints: a Claude Code page is reporting; it sees the sidebar if it listed any project.
+    s.watch = { pageAt: now, sidebarAt: entries.length ? now : (s.watch?.sidebarAt ?? 0) };
     const out: typeof entries = [];
     for (const e of entries) {
       const key = sessionKeyFromUrl(e.url);

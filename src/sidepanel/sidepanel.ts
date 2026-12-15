@@ -1,3 +1,4 @@
+import { healthHints } from '../core/health';
 import { initOverridesUi } from './overrides-ui';
 import { pickForTiling, tile } from './tile';
 import { STATE_LABEL_KO } from '../core/reducer';
@@ -139,6 +140,43 @@ function startRename(label: HTMLElement, projectKey: string, detected: string) {
   input.select();
 }
 
+/** Reload an existing Claude Code tab (its detector may be asleep or orphaned), else open one. */
+async function reconnectClaudeTab() {
+  const [t] = await chrome.tabs.query({ url: 'https://claude.ai/code*' });
+  if (t?.id !== undefined) {
+    await chrome.tabs.reload(t.id);
+    await chrome.tabs.update(t.id, { active: true });
+    if (t.windowId !== undefined) await chrome.windows.update(t.windowId, { focused: true });
+  } else {
+    await chrome.tabs.create({ url: 'https://claude.ai/code' });
+  }
+}
+
+/** Why alerts might not arrive (no Claude Code tab, sidebar closed, unknown, very long runs). */
+function renderHealth(st: PersistedState) {
+  const hints = healthHints(st.watch, Object.values(st.sessions), Date.now(), (s) => displayLabel(settings, s.sessionKey, s.label));
+  const ul = $('health');
+  ul.replaceChildren();
+  for (const h of hints) {
+    const li = document.createElement('li');
+    li.className = `hint-${h.level}`;
+    li.textContent = h.text;
+    if (h.id === 'no-tab') {
+      const b = document.createElement('button');
+      b.textContent = 'Claude Code 탭 다시 연결';
+      b.title = '열린 Claude Code 탭이 있으면 새로 고치고, 없으면 새로 엽니다';
+      b.onclick = () => void reconnectClaudeTab();
+      li.append(' ', b);
+    } else if (h.sessionKey) {
+      const key = h.sessionKey;
+      li.classList.add('clickable');
+      li.onclick = () => void send({ type: 'panel:focus', sessionKey: key });
+    }
+    ul.append(li);
+  }
+  ul.hidden = hints.length === 0;
+}
+
 function renderFocusBar() {
   const n = (settings.focusKeys ?? []).length;
   $('focusBar').hidden = n === 0;
@@ -253,6 +291,7 @@ async function load() {
   renderHistory(r.state);
   renderPause();
   renderFocusBar();
+  renderHealth(r.state);
   renderUpdate((await chrome.storage.local.get('update')).update as UpdateView | undefined);
   renderLocalUpdate((await chrome.storage.local.get('localUpdate')).localUpdate as LocalUpdateView | undefined);
   const usage = r.state.usage;
