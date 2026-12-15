@@ -51,5 +51,5 @@ AgentDock 대기열 항목에 수정 지시 체크리스트(해결 n/m), "수정
 ```ts
 opener.postMessage({ type: 'snapprompt/resolve', version: 1, id /* 새 메시지 id */, ref /* 원래 result의 id */, project, resolved: string[] /* 해결된 check id 전체 목록 */ }, returnOrigin)
 ```
-응답은 같은 `snapprompt/ack` v1(`id` = resolve 메시지 id). `ok:true`는 대기열에 저장·재확인 후. 원래 result를 모르거나(원장 7일) 모르는 check id가 있으면 `format`, 항목이 삭제됐으면 `storage`.
+응답은 같은 `snapprompt/ack` v1(`id` = resolve 메시지 id). `ok:true`는 대기열에 저장·재확인 후. 원래 result를 모르거나(원장 7일)·항목이 삭제됐거나·모르는 check id가 있으면 `format`(재시도 무의미), 다른 프로젝트 항목이면 `unknown-project`, 저장 실패만 `storage`.
 SnapPrompt 쪽 작업 요약: /mnt/project-files/agentdock/snapprompt-checks-handoff.md

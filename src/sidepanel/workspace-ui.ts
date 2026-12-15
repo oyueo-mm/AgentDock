@@ -50,6 +50,7 @@ let onWorkspaceLoaded: ((d: WorkspaceData) => void) | undefined;
 export function onWorkspace(fn: (d: WorkspaceData) => void) { onWorkspaceLoaded = fn; }
 
 export function workspaceProjects() { return projects(); }
+export function workspaceQueue() { return data.queue; }
 
 /** Add a draft to the queue from another section; never sends anything to Claude. */
 export async function queueDraft(targetKey: string, text: string, extra?: Parameters<typeof addItem>[4]): Promise<string | undefined> {
@@ -80,14 +81,16 @@ export async function removeQueueItem(id: string): Promise<void> {
 export { newItemId };
 
 /** SnapPrompt marked checks resolved: the item must exist, belong to `projectKey` and know every id. */
-export async function resolveChecks(itemId: string, projectKey: string, resolved: string[]): Promise<'ok' | 'missing' | 'mismatch'> {
+export async function resolveChecks(itemId: string, projectKey: string, resolved: string[]): Promise<'ok' | 'gone' | 'project' | 'mismatch' | 'storage'> {
   const item = data.queue.find((x) => x.id === itemId);
-  if (!item || !item.checks || projectKeyOf(item.targetKey) !== projectKeyOf(projectKey)) return 'missing';
+  if (!item || !item.checks) return 'gone'; // deleted by the user, or it never had checks: retrying won't help
+  if (projectKeyOf(item.targetKey) !== projectKeyOf(projectKey)) return 'project';
   const known = new Set(item.checks.map((c) => c.id));
   if (!resolved.every((r) => known.has(r))) return 'mismatch';
-  await saveQueue(setResolved(data.queue, itemId, resolved, Date.now()));
+  try { await saveQueue(setResolved(data.queue, itemId, resolved, Date.now())); } catch { return 'storage'; }
   renderQueue();
-  return (((await chrome.storage.local.get('queue')).queue as QueueItem[] | undefined) ?? []).some((x) => x.id === itemId && x.checks?.every((c) => c.done === resolved.includes(c.id))) ? 'ok' : 'missing';
+  // Durability only: the user may tick another box right after, which is fine.
+  return (await queueHas(itemId)) ? 'ok' : 'storage';
 }
 
 /** Projects = sidebar projects + standalone sessions, deduplicated by project key. */
@@ -262,7 +265,7 @@ function renderQueue() {
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.checked = c.done;
-      box.onchange = () => void saveQueue(toggleCheck(data.queue, item.id, c.id, Date.now())).then(renderQueue);
+      box.onchange = () => void saveQueue(toggleCheck(data.queue, item.id, c.id, Date.now())).then(renderQueue, () => { $('qWarn').hidden = false; $('qWarn').textContent = '해결 표시를 저장하지 못했습니다.'; renderQueue(); });
       lab.append(box, ` ${c.text}`);
       if (c.done) lab.classList.add('done');
       cli.append(lab);

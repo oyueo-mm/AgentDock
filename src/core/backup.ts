@@ -134,7 +134,7 @@ function cleanQueue(raw: unknown): QueueItem[] {
     if (typeof x.images === 'number' && x.images > 0) item.images = Math.min(MAX_IMAGES_PER_ITEM, Math.floor(x.images));
     if (Array.isArray(x.checks)) {
       const checks = x.checks.slice(0, 50).filter(isObj).map((c) => ({ id: str(c.id, 64), text: str(c.text, 2000).trim(), done: c.done === true }))
-        .filter((c) => /^[A-Za-z0-9-]{1,64}$/.test(c.id) && c.text);
+        .filter((c, i, all) => /^[A-Za-z0-9-]{1,64}$/.test(c.id) && c.text && all.findIndex((o) => o.id === c.id) === i);
       if (checks.length) item.checks = checks;
     }
     if (isObj(x.compare) && Number.isInteger(x.compare.before) && Number.isInteger(x.compare.after) && item.images) {

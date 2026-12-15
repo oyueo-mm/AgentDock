@@ -142,7 +142,8 @@ export function acceptResolve(
   if (typeof d.id !== 'string' || !ID_RE.test(d.id) || typeof d.ref !== 'string' || !ID_RE.test(d.ref)) return { ok: false, reason: 'format' };
   const projectKey = typeof d.project === 'string' ? tokens.get(d.project) : undefined;
   if (!projectKey) return { ok: false, reason: 'unknown-project' };
-  if (!Array.isArray(d.resolved) || d.resolved.length > CHECK_LIMITS.checks || !d.resolved.every((x) => typeof x === 'string' && CHECK_ID_RE.test(x))) return { ok: false, reason: 'format' };
+  if (!Array.isArray(d.resolved) || d.resolved.length > CHECK_LIMITS.checks) return { ok: false, reason: 'format' };
+  for (let i = 0; i < d.resolved.length; i++) if (typeof d.resolved[i] !== 'string' || !CHECK_ID_RE.test(d.resolved[i] as string)) return { ok: false, reason: 'format' };
   return { ok: true, projectKey, resolve: { id: d.id, ref: d.ref, resolved: [...new Set(d.resolved as string[])] } };
 }
 
