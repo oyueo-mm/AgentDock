@@ -176,6 +176,10 @@ describe('cloud scheduler: policy, limits and stop', () => {
     const r = schedule(queue(qt('a')), cfg({ maxDispatchPerDay: 4 }), facts({ branches, pulls: [open] }));
     expect(r.dispatchesLast24h).toBe(4);
     expect(r.decision.action).toBe('none');
+    // null = no daily limit; still counted for the summary
+    const free = schedule(queue(qt('a')), cfg({ maxDispatchPerDay: null }), facts({ branches, pulls: [open] }));
+    expect(free.dispatchesLast24h).toBe(4);
+    expect(free.decision).toMatchObject({ action: 'start', taskId: 'a' });
   });
 
   it('high and critical risk always wait for approval, even when autonomous', () => {

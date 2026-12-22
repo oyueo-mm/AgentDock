@@ -34,7 +34,7 @@ export function evaluateExperiment(
   facts: GitHubFacts,
   statuses: TaskStatus[],
 ): ExperimentStatus {
-  const base = { id: exp?.id ?? null, used: 0, max: exp?.maxDispatches ?? 0, expiresAt: exp?.expiresAt ?? null };
+  const base = { id: exp?.id ?? null, used: 0, max: exp ? exp.maxDispatches : 0, expiresAt: exp?.expiresAt ?? null };
   if (!exp) return { ...base, state: 'not_approved', reason: 'no .harness/experiment.json (no approved experiment)' };
   const approved = Date.parse(exp.approvedAt);
   const expires = Date.parse(exp.expiresAt);
@@ -44,8 +44,7 @@ export function evaluateExperiment(
     Number.isNaN(approved) ||
     Number.isNaN(expires) ||
     expires <= approved ||
-    !Number.isInteger(exp.maxDispatches) ||
-    exp.maxDispatches < 0 ||
+    (exp.maxDispatches !== null && (!Number.isInteger(exp.maxDispatches) || exp.maxDispatches < 0)) ||
     !Array.isArray(exp.goalTasks)
   ) {
     return { ...base, state: 'invalid', reason: 'experiment.json is malformed' };
@@ -67,8 +66,8 @@ export function evaluateExperiment(
   }
   if (now < approved) return { ...st, state: 'not_started', reason: `approval starts at ${exp.approvedAt}` };
   if (now >= expires) return { ...st, state: 'expired', reason: `approval expired at ${exp.expiresAt}` };
-  if (used >= exp.maxDispatches) {
+  if (exp.maxDispatches !== null && used >= exp.maxDispatches) {
     return { ...st, state: 'exhausted', reason: `experiment budget used: ${used}/${exp.maxDispatches} dispatches` };
   }
-  return { ...st, state: 'active', reason: `${used}/${exp.maxDispatches} dispatches used, expires ${exp.expiresAt}` };
+  return { ...st, state: 'active', reason: `${exp.maxDispatches === null ? `${used} dispatches used (no limit)` : `${used}/${exp.maxDispatches} dispatches used`}, expires ${exp.expiresAt}` };
 }

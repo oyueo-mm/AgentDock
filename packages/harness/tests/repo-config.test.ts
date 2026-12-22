@@ -10,10 +10,10 @@ describe('.harness files', () => {
   const cfg = JSON.parse(read('.harness/config.json')) as HarnessConfig;
   const queue = JSON.parse(read('.harness/queue.json')) as Queue;
 
-  it('continuous experiment: 1 active task, <=4 dispatches/day, 3 attempts, low-risk docs/tests/improvement only', () => {
+  it('continuous experiment: 1 active task, no run-count limit (user decision D49), 3 attempts, low-risk docs/tests/improvement only', () => {
     expect(['dry_run', 'live']).toContain(cfg.mode); // live also needs repo variable HARNESS_LIVE=true
     expect(cfg.maxActiveTasks).toBe(1);
-    expect(cfg.maxDispatchPerDay).toBeLessThanOrEqual(4);
+    expect(cfg.maxDispatchPerDay).toBeNull();
     expect(cfg.maxAttemptsPerTask).toBe(3);
     expect(cfg.maxFixRounds).toBeLessThanOrEqual(3);
     expect(cfg.autoMergeRisks).toEqual(['low']);

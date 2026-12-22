@@ -62,7 +62,8 @@ export interface NewExperimentInput {
   /** Approval start (ISO). */
   approvedAt: string;
   hours: number;
-  maxDispatches: number;
+  /** null = no limit. */
+  maxDispatches: number | null;
   goalTasks: string[];
 }
 

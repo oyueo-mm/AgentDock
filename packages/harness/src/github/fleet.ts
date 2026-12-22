@@ -37,7 +37,8 @@ export interface FleetRow {
   run: FleetRun;
   /** Can this repo start AI runs right now (subject to its caps)? */
   canDispatch: boolean;
-  dailyCap: number;
+  /** null = no daily limit (the user chose so). */
+  dailyCap: number | null;
   maxActive: number;
   autoMerge: string;
   experiment?: ExperimentStatus;
@@ -47,7 +48,7 @@ export interface FleetRow {
 
 export interface FleetSummary {
   rows: FleetRow[];
-  /** Sum of daily caps of repos that can dispatch now. */
+  /** Sum of daily caps of repos that can dispatch now. Repos without a limit are listed, not summed. */
   runnableDailyCap: number;
   /** Sum of daily caps of every installed repo (what would be used if all were approved). */
   installedDailyCap: number;
@@ -57,8 +58,8 @@ export interface FleetSummary {
 
 export function summarizeFleet(repos: FleetRepo[], accountDailyBudget: number): FleetSummary {
   const rows = repos.map(row);
-  const runnableDailyCap = rows.filter((r) => r.canDispatch).reduce((n, r) => n + r.dailyCap, 0);
-  const installedDailyCap = rows.reduce((n, r) => n + r.dailyCap, 0);
+  const runnableDailyCap = rows.filter((r) => r.canDispatch).reduce((n, r) => n + (r.dailyCap ?? 0), 0);
+  const installedDailyCap = rows.reduce((n, r) => n + (r.dailyCap ?? 0), 0);
   const problems: string[] = [];
   const names = new Set<string>();
   for (const r of rows) {
@@ -82,7 +83,7 @@ function row(r: FleetRepo): FleetRow {
   const out: FleetRow = {
     ...base,
     // A malformed cap is shown as the hard maximum so the budget check errs high.
-    dailyCap: Number.isInteger(cfg.maxDispatchPerDay) ? cfg.maxDispatchPerDay : 4,
+    dailyCap: cfg.maxDispatchPerDay === null || Number.isInteger(cfg.maxDispatchPerDay) ? cfg.maxDispatchPerDay : 4,
     maxActive: Number.isInteger(cfg.maxActiveTasks) ? cfg.maxActiveTasks : 2,
     autoMerge: cfg.automation === 'autonomous' && kinds.length > 0 ? `${kinds.join('/')} (${risks.join('/')})` : 'off',
     problems: cfgErrors,
@@ -129,11 +130,13 @@ export function renderFleet(s: FleetSummary): string {
     '| --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const r of s.rows) {
-    const exp = r.experiment ? `${r.experiment.id ?? '-'} ${r.experiment.state} ${r.experiment.used}/${r.experiment.max}` : '-';
+    const exp = r.experiment ? `${r.experiment.id ?? '-'} ${r.experiment.state} ${r.experiment.used}/${r.experiment.max ?? '제한 없음'}` : '-';
     const tasks = r.tasks ? Object.entries(r.tasks).map(([k, v]) => `${k} ${v}`).join(', ') : '-';
-    lines.push(`| ${r.repo} | ${RUN_LABEL[r.run]} | ${r.dailyCap} | ${r.maxActive} | ${r.autoMerge} | ${exp} | ${tasks} |`);
+    lines.push(`| ${r.repo} | ${RUN_LABEL[r.run]} | ${r.dailyCap ?? '제한 없음'} | ${r.maxActive} | ${r.autoMerge} | ${exp} | ${tasks} |`);
   }
   lines.push('', `실행 가능한 저장소의 하루 상한 합계: ${s.runnableDailyCap} / 계정 예산 ${s.accountDailyBudget} (설치된 전체 합계 ${s.installedDailyCap})`);
+  const unlimited = s.rows.filter((r) => r.canDispatch && r.dailyCap === null).map((r) => r.repo);
+  if (unlimited.length) lines.push(`하루 제한 없는 저장소(합계에서 제외): ${unlimited.join(', ')}`);
   if (s.problems.length) lines.push('', '문제:', ...s.problems.map((p) => `- ${p}`));
   return lines.join('\n') + '\n';
 }

@@ -35,7 +35,7 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 - 실패 복구: 체크 실패 → 같은 PR에 수정 라운드(최대 3), 리스(6시간) 안에 PR이 없으면 시도 실패, 작업당 시도 3회 후 중단·알림.
 - 병합: `automation=autonomous`이고 위험도가 `autoMergeRisks`에 있을 때만 워크플로가 병합. 그 외엔 "사용자 병합 대기". 브랜치 보호의 필수 체크가 최종 관문.
 - 긴급 정지: `.harness/STOP` 파일 또는 저장소 변수 `HARNESS_STOP`. 이후 디스패치·병합 모두 차단. 이미 실행 중인 클라우드 세션은 AgentDock이 중지할 수 없으며 claude.ai/code에서 사용자가 중지(요약에 명시).
-- 사용량: 구독 사용량은 외부에서 측정할 수 없으므로 "확인 불가"로 두고, **일일 디스패치 수**(`maxDispatchPerDay`)로 상한을 건다.
+- 사용량: 구독 사용량은 외부에서 측정할 수 없으므로 "확인 불가"로 두고, **일일 디스패치 수**(`maxDispatchPerDay`)로 센다. 숫자면 상한, `null`이면 제한 없음(AgentDock은 사용자 결정으로 `null`, D49).
 
 ## 3. 보안·권한
 
@@ -87,9 +87,9 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 - 사용 횟수는 하네스 브랜치·PR·상태 표시에서 센다. PR 없는 하네스 브랜치를 손으로 지우면 횟수가 줄어드니 지우지 않는다.
 - 디스패치·병합 직전에 워크플로가 main의 STOP·config.json·experiment.json을 다시 읽어 정지 여부, `enabled`·`live`, 같은 실험 id, 만료 전인지 재검사한다(실패 시 아무것도 안 함).
 - 종료 상태와 사유는 Dispatch 요약에 표시되고, live일 때 `harness-state/<id>/<state>` ref로 남는다.
-- 일일 한도(`maxDispatchPerDay`)는 그대로 별도 상한으로 유지된다.
+- 일일 한도(`maxDispatchPerDay`)는 별도 상한이다. `maxDispatches`와 `maxDispatchPerDay`는 `null`로 적으면 제한 없음이고, 값이 빠지면 잘못된 파일로 본다. 제한이 없어도 작업당 시도·수정 라운드 상한, 커밋당 리뷰 1회, 만료, STOP은 그대로다.
 - 승인 파일 만들기: `node packages/harness/dist/harness-cli.mjs experiment-new --queue .harness/queue.json --id exp-2 --hours 48 --max 4 --goal task-a --out .harness/experiment.json`. 파일만 만들고 아무것도 켜지 않는다(기존 파일은 `--force` 없이는 덮어쓰지 않음). 시작 조건: 사용자가 PR로 검토·병합, STOP 삭제, config `enabled`·`live`, 저장소 변수 `HARNESS_LIVE=true`.
-- 승인 상한: 한 실험은 최대 168시간·20회. config 상한: 하루 4회, 동시 2개, 자동 병합은 `low` 위험의 docs/tests/improvement만, 독립 리뷰 필수. CI(`harness` 작업)의 `validate`가 config·queue·experiment를 PR 단계에서 검사하고, 스케줄러도 계획 시점에 같은 상한을 다시 검사해 넘으면 아무것도 하지 않는다(`harness`가 필수 체크가 아니어도 실행 전에 막힘).
+- 승인 상한: 한 실험은 최대 168시간, 횟수는 20회 이하 또는 `null`(제한 없음). config 상한: 하루 4회 이하 또는 `null`(제한 없음), 동시 2개, 자동 병합은 `low` 위험의 docs/tests/improvement만, 독립 리뷰 필수. CI(`harness` 작업)의 `validate`가 config·queue·experiment를 PR 단계에서 검사하고, 스케줄러도 계획 시점에 같은 상한을 다시 검사해 넘으면 아무것도 하지 않는다(`harness`가 필수 체크가 아니어도 실행 전에 막힘).
 
 ## 7. 모델 등급
 

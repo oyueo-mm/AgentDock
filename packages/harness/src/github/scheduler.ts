@@ -312,7 +312,7 @@ export function schedule(queue: Queue, cfg: HarnessConfig, facts: GitHubFacts, e
     notices.push(`${s.id}: PR #${s.pr} 검증 통과, 사용자 병합 대기 (자동 병합 정책 밖)`);
   }
   if (exp && exp.state === 'exhausted') return result({ action: 'none', reason: `experiment exhausted: ${exp.reason}` });
-  if (dispatchesLast24h >= cfg.maxDispatchPerDay) {
+  if (cfg.maxDispatchPerDay !== null && dispatchesLast24h >= cfg.maxDispatchPerDay) {
     return result({ action: 'none', reason: `daily dispatch cap ${cfg.maxDispatchPerDay} reached` });
   }
 

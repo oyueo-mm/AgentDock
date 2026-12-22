@@ -86,6 +86,14 @@ describe('fleet overview', () => {
     expect(s.rows[1]!.dailyCap).toBe(4); // malformed cap counted at the hard maximum
   });
 
+  it('a repo without a daily limit is shown as such and left out of the budget sum', () => {
+    const s = summarizeFleet([{ repo: 'o/free', cfg: liveCfg({ maxDispatchPerDay: null }), queue, experiment: exp({ maxDispatches: null }), stop: false, facts }], 0);
+    expect(s.rows[0]).toMatchObject({ dailyCap: null, canDispatch: true });
+    expect(s.runnableDailyCap).toBe(0);
+    expect(s.problems).toEqual([]);
+    expect(renderFleet(s)).toContain('하루 제한 없는 저장소(합계에서 제외): o/free');
+  });
+
   it('the committed AgentDock policy is stopped and valid', () => {
     const root = new URL('../../../', import.meta.url);
     const j = <T>(p: string) => JSON.parse(readFileSync(new URL(p, root), 'utf8')) as T;

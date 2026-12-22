@@ -52,7 +52,7 @@ export function renderSummary(
     statuses: { id: string; state: string; reason: string }[];
     notices: string[];
     dispatchesLast24h: number;
-    experiment?: { id: string | null; state: string; reason: string; used: number; max: number };
+    experiment?: { id: string | null; state: string; reason: string; used: number; max: number | null };
   },
   live: boolean,
   model: ModelChoice | null = null,
@@ -75,7 +75,7 @@ export function renderSummary(
     ...(model ? [`모델: \`${model.id}\` (등급 \`${model.tier}\`)`] : []),
     `최근 24시간 디스패치: ${result.dispatchesLast24h}`,
     ...(result.experiment
-      ? [`실험: \`${result.experiment.id ?? '없음'}\` — **${result.experiment.state}** (${result.experiment.used}/${result.experiment.max}회) ${result.experiment.reason}`]
+      ? [`실험: \`${result.experiment.id ?? '없음'}\` — **${result.experiment.state}** (${result.experiment.used}${result.experiment.max === null ? '회, 제한 없음' : `/${result.experiment.max}회`}) ${result.experiment.reason}`]
       : []),
     '',
     '| 작업 | 상태 | 근거 |',

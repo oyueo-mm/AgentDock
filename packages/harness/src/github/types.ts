@@ -11,8 +11,8 @@ export interface HarnessConfig {
   /** Claim branches are `${branchPrefix}${taskId}/a${n}`. */
   branchPrefix: string;
   maxActiveTasks: number;
-  /** Claims + fix dispatches in the last 24h. Proxy for subscription usage, which is not measurable. */
-  maxDispatchPerDay: number;
+  /** Claims + fix dispatches in the last 24h. Proxy for subscription usage, which is not measurable. null = no daily limit (explicit; a missing value is invalid). */
+  maxDispatchPerDay: number | null;
   maxAttemptsPerTask: number;
   maxFixRounds: number;
   /** A claim branch with no PR older than this is treated as an abandoned attempt. */
@@ -194,8 +194,8 @@ export interface Experiment {
   approvedAt: string;
   /** ISO time after which nothing is dispatched or merged. */
   expiresAt: string;
-  /** Total AI runs (start + fix + review) for the whole experiment, independent of the daily cap. */
-  maxDispatches: number;
+  /** Total AI runs (start + fix + review) for the whole experiment, independent of the daily cap. null = no limit (explicit; a missing value is invalid). */
+  maxDispatches: number | null;
   /** The experiment ends (goal_reached) once all these tasks are completed. Empty → no goal stop. */
   goalTasks: string[];
 }
@@ -207,6 +207,6 @@ export interface ExperimentStatus {
   state: ExperimentState;
   reason: string;
   used: number;
-  max: number;
+  max: number | null;
   expiresAt: string | null;
 }
