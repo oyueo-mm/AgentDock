@@ -1,4 +1,4 @@
-import type { HarnessConfig, Queue } from '../github/types.js';
+import type { HarnessConfig, ModelPolicy, Queue } from '../github/types.js';
 
 /**
  * Harness installer for other repositories — pure planning step (no I/O).
@@ -17,6 +17,8 @@ export interface InstallOptions {
   /** Per-repo AI budget. Defaults: 1 dispatch/day, 1 active task. Hard caps: 4/day, 2 active. */
   maxDispatchPerDay?: number;
   maxActiveTasks?: number;
+  /** Model routing copied from AgentDock's own config at install time. */
+  models?: ModelPolicy;
 }
 
 export interface InstallFile {
@@ -74,6 +76,7 @@ export function buildConfig(o: InstallOptions): HarnessConfig {
     autoMergeKinds: [],
     requireReview: true,
     protectedPaths: [...new Set([...DEFAULT_PROTECTED, ...(o.protect ?? [])])],
+    ...(o.models ? { models: o.models } : {}),
   };
 }
 
@@ -126,7 +129,7 @@ AgentDock 하네스 설치 도구로 만든 파일입니다. 대상 저장소: \
 
 ## 켜기 전 (저장소 소유자가 직접, 저장소마다 별도 승인)
 1. 이 저장소 전용 예약 작업(API 트리거만, 이 저장소만 연결)을 만들고 지침에 \`routine-prompt.md\` 내용을 넣습니다.
-2. Actions Secrets에 \`HARNESS_ROUTINE_FIRE_URL\`, \`HARNESS_ROUTINE_TOKEN\`을 등록합니다(값은 대화·로그·저장소에 남기지 않음).
+2. Actions Secrets에 \`HARNESS_ROUTINE_FIRE_URL\`, \`HARNESS_ROUTINE_TOKEN\`을 등록합니다(값은 대화·로그·저장소에 남기지 않음). 등급별로 다른 모델을 쓰려면 \`_HIGH\`처럼 등급 이름을 붙인 한 쌍을 더 등록합니다(\`config.json\`의 \`models\`).
 3. 큐에 작업을 넣고 \`enabled: true\`로 바꾸는 PR을 병합 → Actions의 Dry Run 요약으로 결정 확인.
 4. 실제 실행: \`mode: "live"\` PR + 저장소 변수 \`HARNESS_LIVE=true\`. 끄기: 변수 삭제.
 5. 긴급 정지: \`.harness/STOP\` 파일 또는 변수 \`HARNESS_STOP\`(값과 무관하게 정지).

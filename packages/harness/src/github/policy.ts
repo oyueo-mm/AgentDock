@@ -2,6 +2,7 @@
  * Policy caps the committed harness files may never exceed. Pure, dependency-free so that the
  * scheduler itself enforces them at plan time (fail closed), not only CI at PR time.
  */
+import { validateModels } from './models.js';
 import type { Experiment, HarnessConfig } from './types.js';
 
 /** Upper bounds the committed policy may never exceed (same as the multi-repo installer). */
@@ -49,6 +50,7 @@ export function validateConfig(cfg: HarnessConfig): string[] {
   for (const p of Array.isArray(cfg.protectedPaths) ? cfg.protectedPaths : []) {
     if (typeof p !== 'string' || p === '' || p.startsWith('/') || p.split('/').includes('..')) e.push(`protectedPaths: unsafe entry "${String(p)}"`);
   }
+  if (cfg.models !== undefined) e.push(...validateModels(cfg.models, RISKS, KINDS));
   return e;
 }
 

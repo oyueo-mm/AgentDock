@@ -19,6 +19,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { collectFacts } from './collect.js';
+import { resolveModel } from './models.js';
 import { buildFirePayload, renderSummary } from './payload.js';
 import { checkScope } from './scope.js';
 import { renderFleet, summarizeFleet, type FleetRepo } from './fleet.js';
@@ -144,8 +145,11 @@ async function main(): Promise<void> {
     const experiment = existsSync(expPath) ? readJson<Experiment>(expPath) : null;
     const result = schedule(queue, cfg, facts, experiment);
     const payload = buildFirePayload(result.decision, queue, cfg, repo);
-    writeFileSync(need('out'), JSON.stringify({ ...result, live, payload }, null, 2));
-    writeFileSync(need('summary'), renderSummary(result, live) + (payload ? `\n\n<details><summary>예약 작업 전달 내용</summary>\n\n${payload}\n</details>\n` : ''));
+    const d = result.decision;
+    const task = d.action === 'none' ? undefined : queue.tasks.find((t) => t.id === d.taskId);
+    const model = task ? resolveModel(d, task, cfg) : null;
+    writeFileSync(need('out'), JSON.stringify({ ...result, live, model, payload }, null, 2));
+    writeFileSync(need('summary'), renderSummary(result, live, model) + (payload ? `\n\n<details><summary>예약 작업 전달 내용</summary>\n\n${payload}\n</details>\n` : ''));
     return;
   }
   throw new Error(`unknown command ${cmd ?? ''}`);

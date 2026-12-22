@@ -91,7 +91,26 @@ Claude Code 예약 작업 (새 클라우드 세션, 구독 사용량)
 - 승인 파일 만들기: `node packages/harness/dist/harness-cli.mjs experiment-new --queue .harness/queue.json --id exp-2 --hours 48 --max 4 --goal task-a --out .harness/experiment.json`. 파일만 만들고 아무것도 켜지 않는다(기존 파일은 `--force` 없이는 덮어쓰지 않음). 시작 조건: 사용자가 PR로 검토·병합, STOP 삭제, config `enabled`·`live`, 저장소 변수 `HARNESS_LIVE=true`.
 - 승인 상한: 한 실험은 최대 168시간·20회. config 상한: 하루 4회, 동시 2개, 자동 병합은 `low` 위험의 docs/tests/improvement만, 독립 리뷰 필수. CI(`harness` 작업)의 `validate`가 config·queue·experiment를 PR 단계에서 검사하고, 스케줄러도 계획 시점에 같은 상한을 다시 검사해 넘으면 아무것도 하지 않는다(`harness`가 필수 체크가 아니어도 실행 전에 막힘).
 
-## 7. 검증 현황
+## 7. 모델 등급
+
+어떤 실행에 어떤 모델을 쓸지는 `.harness/config.json`의 `models`가 정한다. 코드에는 모델 이름이 없다.
+
+- `tiers`: 등급 이름 → 모델 ID. `routes`: 위에서부터 처음 맞는 규칙의 등급을 쓴다(조건: `action`, `risk`, `kind`, `minRound`=수정 라운드). 맞는 규칙이 없으면 `default`.
+- 현재 배정: 구현과 첫 수정은 `standard`, 독립 검증·high/critical 위험·security/config 종류·두 번째 수정부터는 `high`.
+- **모델을 실제로 정하는 것은 예약 작업 설정이다.** [`/fire`](https://code.claude.com/docs/en/routines)는 `text`만 받고 모델은 예약 작업마다 저장된다. 그래서 등급마다 예약 작업을 하나씩 두고 Dispatch가 등급에 맞는 것을 호출한다.
+  - `high` 등급 전용: Secrets `HARNESS_ROUTINE_FIRE_URL_HIGH`, `HARNESS_ROUTINE_TOKEN_HIGH`(항상 한 쌍. 하나만 있으면 실행하지 않는다).
+  - 전용 비밀값이 없으면 기본 예약 작업(`HARNESS_ROUTINE_FIRE_URL`)으로 실행하고, 요약에 `scheduled task: default`로 표시한다. 이때 실제 모델은 기본 예약 작업의 모델이다.
+  - 전달 내용의 `model`은 원하는 모델 표시이며 세션의 모델을 바꾸지 못한다. 작업자가 PR에 적는 `Harness-Model`은 자기 보고라 참고용이다.
+- 형식 오류, 없는 등급, 알 수 없는 조건은 CI의 `validate`가 막고, 스케줄러도 실행 전에 거부한다. 모델 ID가 실제로 있는지는 확인하지 않는다.
+
+**새 모델이 나오면**
+1. `.harness/config.json`의 `tiers`에서 해당 ID를 바꾸는 PR을 병합한다(코드·테스트 수정 없음).
+2. 그 등급 예약 작업의 모델을 같은 모델로 바꾼다. 노력 수준(effort)도 예약 작업에서 정한다.
+3. 등급을 새로 만들 때는 `tiers`·`routes`에 추가하고 `_<등급 대문자>` 비밀값 한 쌍을 등록한다.
+
+`models`를 지우면 이전처럼 기본 예약 작업만 쓴다. 다른 저장소에 새로 설치하면 이 설정이 복사된다. 이미 설치된 저장소의 `config.json`은 유지되므로 따로 바꾼다.
+
+## 8. 검증 현황
 
 - 실사용 확인(2026-12-12~13): `/fire` 호출, 예약 작업의 브랜치 푸시·PR 생성, GitHub 실제 수집, 중복 선점 방지, 독립 리뷰 통과 → 같은 sha 자동 병합, 후속 작업 자동 착수, 일일 4회 상한.
 - 가상 검증만: 수정 루프(CI 실패 → fix), 리뷰 실패 → 재수정, 실험 만료·소진·목표 달성·종료 기록 후 재사용 거부, STOP, 상한 초과 설정 거부는 `tests/simulation.test.ts`의 가상 GitHub 전체 수명주기로, 병합 실패 기록은 스케줄러 단위 테스트로 확인. 시뮬레이터는 작업자 실행을 한 번에 끝내므로 실행 중 상태(PR 생성 전, 결과 대기)는 단위 테스트에만 있다. 결과는 [verification.md](verification.md).

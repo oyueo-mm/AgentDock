@@ -25,6 +25,28 @@ export interface HarnessConfig {
   requireReview?: boolean;
   /** Paths a harness task may never change (prefix match). Enforced by Guard. */
   protectedPaths?: string[];
+  /** Which model each AI run should use. Missing → the default scheduled task, whatever model it is set to. */
+  models?: ModelPolicy;
+}
+
+export interface ModelRoute {
+  /** All given conditions must hold. `minRound` matches fix rounds only. */
+  when: { action?: ('start' | 'fix' | 'review')[]; risk?: Risk[]; kind?: TaskKindTag[]; minRound?: number };
+  tier: string;
+}
+
+export interface ModelPolicy {
+  /** Tier name → model id. A new model release changes only the id here. */
+  tiers: Record<string, string>;
+  /** First match wins. */
+  routes: ModelRoute[];
+  /** Tier used when no route matches. */
+  default: string;
+}
+
+export interface ModelChoice {
+  tier: string;
+  id: string;
 }
 
 export type TaskKindTag = 'docs' | 'tests' | 'improvement' | 'feature' | 'security' | 'config';
