@@ -1,3 +1,0 @@
-Emergency stop (2026-12-13): first continuous experiment finished (budget used, results in
-docs/harness/verification.md). The Dispatch scheduler makes no dispatch or merge while this
-file exists on main. Remove it only in a PR that a new, user-approved experiment starts.
