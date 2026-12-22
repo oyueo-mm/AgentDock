@@ -1,5 +1,6 @@
-import type { Decision, HarnessConfig, Queue } from './types.js';
+import type { Decision, HarnessConfig, ModelChoice, Queue } from './types.js';
 import { autoMergeEligible } from './scheduler.js';
+import { resolveModel } from './models.js';
 
 /**
  * Builds the `text` sent to the scheduled task's /fire endpoint.
@@ -11,12 +12,14 @@ export function buildFirePayload(decision: Decision, queue: Queue, cfg: HarnessC
   if (decision.action === 'none' || decision.action === 'merge') return null;
   const task = queue.tasks.find((t) => t.id === decision.taskId);
   if (!task) throw new Error(`unknown task ${decision.taskId}`);
+  const model = resolveModel(decision, task, cfg);
   const body = {
     harness: 1,
     repo,
     baseBranch: cfg.baseBranch,
     action: decision.action,
     branch: decision.branch,
+    ...(model ? { model } : {}),
     ...(decision.action === 'fix'
       ? { pr: decision.pr, headSha: decision.headSha, failingChecks: decision.failingChecks, round: decision.round }
       : decision.action === 'review'
@@ -52,6 +55,7 @@ export function renderSummary(
     experiment?: { id: string | null; state: string; reason: string; used: number; max: number };
   },
   live: boolean,
+  model: ModelChoice | null = null,
 ): string {
   const d = result.decision;
   const head =
@@ -68,6 +72,7 @@ export function renderSummary(
   return [
     `## Harness ${live ? 'LIVE' : 'Dry Run'}`,
     head,
+    ...(model ? [`모델: \`${model.id}\` (등급 \`${model.tier}\`)`] : []),
     `최근 24시간 디스패치: ${result.dispatchesLast24h}`,
     ...(result.experiment
       ? [`실험: \`${result.experiment.id ?? '없음'}\` — **${result.experiment.state}** (${result.experiment.used}/${result.experiment.max}회) ${result.experiment.reason}`]

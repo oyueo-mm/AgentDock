@@ -23,5 +23,18 @@
     "AGENTS.md",
     "package.json",
     "package-lock.json"
-  ]
+  ],
+  "models": {
+    "tiers": {
+      "high": "claude-opus-5-6",
+      "standard": "claude-sonnet-5-6"
+    },
+    "routes": [
+      { "when": { "action": ["review"] }, "tier": "high" },
+      { "when": { "risk": ["high", "critical"] }, "tier": "high" },
+      { "when": { "kind": ["security", "config"] }, "tier": "high" },
+      { "when": { "action": ["fix"], "minRound": 2 }, "tier": "high" }
+    ],
+    "default": "standard"
+  }
 }

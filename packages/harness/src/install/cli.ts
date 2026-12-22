@@ -7,6 +7,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { HarnessConfig } from '../github/types.js';
 import { planInstall, type InstallOptions } from './plan.js';
 
 const argv = process.argv.slice(2);
@@ -30,6 +31,7 @@ function main(): void {
     protect: all('protect'),
     maxDispatchPerDay: num('per-day'),
     maxActiveTasks: num('active'),
+    models: (JSON.parse(read('../../.harness/config.json')) as HarnessConfig).models,
   };
   const files = planInstall(opts, {
     dispatchTemplate: read('templates/workflows/harness-dispatch.yml'),

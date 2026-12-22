@@ -7,6 +7,7 @@ export type { EngineOptions, TickResult, EmergencyStopReport } from './engine.js
 export * from './github/types.js';
 export { schedule, deriveStatuses, validateQueue, verdict, branchFor, parseBranch, countDispatches, autoMergeEligible, QueueError } from './github/scheduler.js';
 export { buildFirePayload, renderSummary } from './github/payload.js';
+export { resolveModel, validateModels } from './github/models.js';
 export { collectFacts, parseReviewRefs, REVIEW_PREFIX } from './github/collect.js';
 export { checkScope, pathMatches, ALWAYS_PROTECTED } from './github/scope.js';
 export { evaluateExperiment, countDispatchesSince } from './github/experiment.js';
