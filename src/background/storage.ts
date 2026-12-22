@@ -38,7 +38,8 @@ export function statLabel(s: PersistedState, sessionKey: string): string {
   return s.sessions[projectKeyOf(sessionKey)]?.label ?? s.sessions[sessionKey]?.label ?? '';
 }
 
-const EMPTY: PersistedState = { sessions: {}, lastNotified: {}, alerts: [], tabs: {}, heartbeats: {}, lastAlertAt: {} };
+/** Fresh objects per call: callbacks mutate the state in place, so shared defaults would leak between calls. */
+const emptyState = (): PersistedState => ({ sessions: {}, lastNotified: {}, alerts: [], tabs: {}, heartbeats: {}, lastAlertAt: {} });
 const MAX_ALERTS = 200;
 
 /** Serialise all writes so concurrent events can't lose updates after SW restarts. */
@@ -47,7 +48,7 @@ let chain: Promise<unknown> = Promise.resolve();
 export function withState<T>(fn: (s: PersistedState, settings: Settings) => T | Promise<T>): Promise<T> {
   const run = chain.then(async () => {
     const r = await chrome.storage.local.get(['state', 'settings', 'stats']);
-    const s: PersistedState = { ...EMPTY, ...(r.state as Partial<PersistedState> | undefined) };
+    const s: PersistedState = { ...emptyState(), ...(r.state as Partial<PersistedState> | undefined) };
     // Stats live under their own key so the frequent state writes don't rewrite 90 days of data.
     // (Older builds kept them inside state: picked up once and moved.)
     statsDirty = !r.stats && !!s.stats;
