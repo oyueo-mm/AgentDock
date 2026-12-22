@@ -34,7 +34,7 @@ node dist/harness-install.mjs --target ../YachtLab --repo <owner>/YachtLab \
 
 | 저장소 | 상태 | 하루 | 동시 | 자동 병합 |
 | --- | --- | --- | --- | --- |
-| AgentDock | 정지(STOP, 승인 없음) | 4 | 1 | docs·tests·improvement, low |
+| AgentDock | 실행 중(승인 2026-12-29까지) | 4 | 1 | docs·tests·improvement, low |
 | YachtLab | 미설치 | – | – | – |
 | MJU Find | 미설치 | – | – | – |
 | SnapPrompt | 미설치 | – | – | – |
