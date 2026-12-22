@@ -19,7 +19,9 @@ describe('validateConfig', () => {
     expect(validateConfig(buildConfig({ repo: 'acme/app' }))).toEqual([]);
   });
   it('rejects raised caps, risky auto-merge and disabled review', () => {
-    expect(validateConfig({ ...cfg, maxDispatchPerDay: 5 })).toContain('maxDispatchPerDay must be 0..4');
+    expect(validateConfig({ ...cfg, maxDispatchPerDay: 5 })).toContain('maxDispatchPerDay must be 0..4 or null (no limit)');
+    expect(validateConfig({ ...cfg, maxDispatchPerDay: null })).toEqual([]);
+    expect(validateConfig({ ...cfg, maxDispatchPerDay: undefined } as never)).toContain('maxDispatchPerDay must be 0..4 or null (no limit)');
     expect(validateConfig({ ...cfg, maxActiveTasks: 3 })).toContain('maxActiveTasks must be 1..2');
     expect(validateConfig({ ...cfg, autoMergeRisks: ['low', 'high'] })).toContain('autoMergeRisks may only contain "low"');
     expect(validateConfig({ ...cfg, autoMergeKinds: ['security'] })).toContain('autoMergeKinds may not contain security');
@@ -48,8 +50,10 @@ describe('experiment approvals', () => {
   it('accepts a bounded approval and rejects unbounded ones', () => {
     expect(validateExperimentFile(exp(), queue)).toEqual([]);
     expect(validateExperimentFile(exp({ expiresAt: '2026-12-30T00:00:00Z' }), queue)).toContain('approval may last at most 168h');
-    expect(validateExperimentFile(exp({ maxDispatches: 0 }), queue)).toContain('maxDispatches must be 1..20');
-    expect(validateExperimentFile(exp({ maxDispatches: 100 }), queue)).toContain('maxDispatches must be 1..20');
+    expect(validateExperimentFile(exp({ maxDispatches: null }), queue)).toEqual([]);
+    expect(validateExperimentFile(exp({ maxDispatches: undefined } as never), queue)).toContain('maxDispatches must be 1..20 or null (no limit)');
+    expect(validateExperimentFile(exp({ maxDispatches: 0 }), queue)).toContain('maxDispatches must be 1..20 or null (no limit)');
+    expect(validateExperimentFile(exp({ maxDispatches: 100 }), queue)).toContain('maxDispatches must be 1..20 or null (no limit)');
     expect(validateExperimentFile(exp({ expiresAt: '2026-12-15T00:00:00Z' }), queue)).toContain('expiresAt must be after approvedAt');
     expect(validateExperimentFile(exp({ goalTasks: ['ghost'] }), queue)).toContain('goal task ghost is not in the queue');
     expect(validateExperimentFile(exp({ id: 'Exp 2' }), queue)).toContain('id must match a-z0-9- (max 48)');

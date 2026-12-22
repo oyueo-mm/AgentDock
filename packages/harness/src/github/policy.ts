@@ -5,7 +5,11 @@
 import { validateModels } from './models.js';
 import type { Experiment, HarnessConfig } from './types.js';
 
-/** Upper bounds the committed policy may never exceed (same as the multi-repo installer). */
+/**
+ * Upper bounds the committed policy may never exceed (same as the multi-repo installer).
+ * The two run-count limits may also be null = no limit, which the user has to write explicitly.
+ * Work per task stays bounded either way: attempts, fix rounds and one review per commit.
+ */
 export const POLICY_CAPS = {
   maxDispatchPerDay: 4,
   maxActiveTasks: 2,
@@ -34,7 +38,7 @@ export function validateConfig(cfg: HarnessConfig): string[] {
   if (typeof cfg.baseBranch !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(cfg.baseBranch)) e.push('baseBranch is invalid');
   if (typeof cfg.branchPrefix !== 'string' || !/^[a-z0-9-]+\/$/.test(cfg.branchPrefix)) e.push('branchPrefix must look like "harness/"');
   if (!isInt(cfg.maxActiveTasks, 1, POLICY_CAPS.maxActiveTasks)) e.push(`maxActiveTasks must be 1..${POLICY_CAPS.maxActiveTasks}`);
-  if (!isInt(cfg.maxDispatchPerDay, 0, POLICY_CAPS.maxDispatchPerDay)) e.push(`maxDispatchPerDay must be 0..${POLICY_CAPS.maxDispatchPerDay}`);
+  if (cfg.maxDispatchPerDay !== null && !isInt(cfg.maxDispatchPerDay, 0, POLICY_CAPS.maxDispatchPerDay)) e.push(`maxDispatchPerDay must be 0..${POLICY_CAPS.maxDispatchPerDay} or null (no limit)`);
   if (!isInt(cfg.maxAttemptsPerTask, 1, POLICY_CAPS.maxAttemptsPerTask)) e.push(`maxAttemptsPerTask must be 1..${POLICY_CAPS.maxAttemptsPerTask}`);
   if (!isInt(cfg.maxFixRounds, 0, POLICY_CAPS.maxFixRounds)) e.push(`maxFixRounds must be 0..${POLICY_CAPS.maxFixRounds}`);
   if (!(typeof cfg.claimLeaseHours === 'number' && cfg.claimLeaseHours > 0 && cfg.claimLeaseHours <= 72)) e.push('claimLeaseHours must be in (0, 72]');
@@ -59,6 +63,6 @@ export function experimentCapErrors(exp: Experiment): string[] {
   const e: string[] = [];
   const hours = (Date.parse(exp.expiresAt) - Date.parse(exp.approvedAt)) / 3_600_000;
   if (hours > POLICY_CAPS.experimentMaxHours) e.push(`approval may last at most ${POLICY_CAPS.experimentMaxHours}h`);
-  if (!isInt(exp.maxDispatches, 1, POLICY_CAPS.experimentMaxDispatches)) e.push(`maxDispatches must be 1..${POLICY_CAPS.experimentMaxDispatches}`);
+  if (exp.maxDispatches !== null && !isInt(exp.maxDispatches, 1, POLICY_CAPS.experimentMaxDispatches)) e.push(`maxDispatches must be 1..${POLICY_CAPS.experimentMaxDispatches} or null (no limit)`);
   return e;
 }

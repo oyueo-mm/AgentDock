@@ -92,6 +92,7 @@ describe('experiment approval gate', () => {
     expect(st(exp({ expiresAt: 'soon' })).state).toBe('invalid');
     expect(st(exp({ expiresAt: at(-3) })).state).toBe('invalid'); // expires before approval
     expect(st(exp({ maxDispatches: 1.5 })).state).toBe('invalid');
+    expect(st(exp({ maxDispatches: undefined } as never)).state).toBe('invalid');
     expect(st(exp({ id: 'Bad Id' })).state).toBe('invalid');
     expect(st(exp({ goalTasks: ['nope'] })).state).toBe('invalid');
     expect(schedule(queue(qt('a')), cfg(), facts(), exp({ id: 'Bad Id', goalTasks: [] })).decision.action).toBe('none');
@@ -106,5 +107,26 @@ describe('experiment approval gate', () => {
 
   it('emergency stop still wins over an active approval', () => {
     expect(schedule(queue(qt('a'), qt('b')), cfg(), facts({ stop: true }), exp()).decision.action).toBe('none');
+  });
+});
+
+describe('approval without a run-count limit (maxDispatches: null)', () => {
+  const branches = Array.from({ length: 30 }, (_, i) => ({ name: `harness/x${i}/a1`, sha: 's', date: at(-1) }));
+  const c = cfg({ maxDispatchPerDay: null });
+  const q = queue(qt('a'), qt('b'));
+
+  it('keeps dispatching past the old caps and shows the count without a limit', () => {
+    const r = schedule(q, c, facts({ branches }), exp({ maxDispatches: null }));
+    expect(r.experiment).toMatchObject({ state: 'active', used: 30, max: null });
+    expect(r.decision).toMatchObject({ action: 'start', taskId: 'a' });
+    expect(renderSummary(r, true)).toContain('30회, 제한 없음');
+  });
+
+  it('expiry, stop and the per-task attempt limit still hold', () => {
+    const e = exp({ maxDispatches: null });
+    expect(schedule(q, c, facts({ branches, now: at(11) }), e).experiment!.state).toBe('expired');
+    expect(schedule(q, c, facts({ stop: true }), e).decision.action).toBe('none');
+    const dead = [1, 2, 3].map((n) => ({ name: `harness/a/a${n}`, sha: 's', date: at(-20 + n) }));
+    expect(schedule(queue(qt('a')), c, facts({ branches: dead }), exp({ maxDispatches: null, goalTasks: ['a'] })).decision).toEqual({ action: 'none', reason: 'no ready task' });
   });
 });

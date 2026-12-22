@@ -56,7 +56,7 @@ async function main(): Promise<void> {
         id: need('id'),
         approvedAt: arg('approved-at') ?? new Date().toISOString(),
         hours: num('hours'),
-        maxDispatches: num('max'),
+        maxDispatches: need('max') === 'none' ? null : num('max'),
         goalTasks: (arg('goal') ?? '').split(',').map((g) => g.trim()).filter(Boolean),
       },
       queue,
