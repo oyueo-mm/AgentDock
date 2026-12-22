@@ -80,6 +80,63 @@
         "guard",
         "check"
       ]
+    },
+    {
+      "id": "storage-tests",
+      "title": "상태 저장(storage) 단위 테스트 추가",
+      "goal": "src/background/storage.ts는 알림 기록이 유실되지 않게 쓰기를 직렬화하는 핵심 코드인데 단위 테스트가 없다. 가짜 chrome.storage로 동작을 검증하는 단위 테스트를 추가한다. 소스 동작은 바꾸지 않는다. 테스트가 결함을 드러내면 소스를 고치지 말고 PR 본문에 적는다.",
+      "acceptance": [
+        "tests/unit/storage.test.ts 파일만 새로 추가하고 src/ 아래는 수정하지 않는다",
+        "withState: 동시에 여러 번 호출해도 앞선 변경이 유실되지 않는다",
+        "withState: 콜백이 예외를 던지면 호출자에게 전달되고 다음 호출은 정상 동작한다",
+        "withState: 알림이 200개를 넘으면 최신 200개만 남는다",
+        "withState: state 안에 있던 예전 stats가 별도 stats 키로 옮겨진다",
+        "mergeSettings: 일부 값만 저장된 설정에 기본값이 채워지고 입력·기본값 객체는 변경되지 않는다",
+        "테스트가 실제 네트워크나 브라우저를 쓰지 않는다",
+        "저장소 루트에서 npm run check 통과"
+      ],
+      "deps": [],
+      "resources": [
+        "area:unit-tests"
+      ],
+      "risk": "low",
+      "kind": "tests",
+      "allowedPaths": [
+        "tests/unit/storage.test.ts"
+      ],
+      "requiredChecks": [
+        "guard",
+        "check"
+      ]
+    },
+    {
+      "id": "update-check-tests",
+      "title": "업데이트 확인 단위 테스트 추가",
+      "goal": "src/background/update-check.ts의 checkForUpdate를 가짜 fetch로 검증하는 단위 테스트를 추가한다. 소스 동작은 바꾸지 않는다. 테스트가 결함을 드러내면 소스를 고치지 말고 PR 본문에 적는다.",
+      "acceptance": [
+        "tests/unit/update-check.test.ts 파일만 새로 추가하고 src/ 아래는 수정하지 않는다",
+        "새 버전이 있을 때 available true, 같거나 낮은 버전이면 false",
+        "HTTP 오류 응답이면 available false이고 error에 상태 코드가 담긴다",
+        "fetch가 예외를 던지면 available false이고 error는 120자 이하이다",
+        "요청은 RELEASES_API 한 곳으로만 가고 credentials omit, referrerPolicy no-referrer이며 Authorization 헤더와 본문이 없다",
+        "테스트가 실제 네트워크나 브라우저를 쓰지 않는다",
+        "저장소 루트에서 npm run check 통과"
+      ],
+      "deps": [
+        "storage-tests"
+      ],
+      "resources": [
+        "area:unit-tests"
+      ],
+      "risk": "low",
+      "kind": "tests",
+      "allowedPaths": [
+        "tests/unit/update-check.test.ts"
+      ],
+      "requiredChecks": [
+        "guard",
+        "check"
+      ]
     }
   ]
 }
